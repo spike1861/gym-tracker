@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tests…</title>
+  <style>
+    body { font: 15px -apple-system, system-ui, sans-serif; background: #000; color: #fff; padding: 16px; }
+    h2 { font-size: 13px; text-transform: uppercase; color: #8e8e93; margin: 20px 0 6px; }
+    .t { padding: 3px 0; }
+    .pass { color: #30d158; }
+    .fail { color: #ff453a; }
+    pre { white-space: pre-wrap; color: #ff9f9a; font-size: 12px; margin: 4px 0 8px 16px; }
+    .summary { font-size: 22px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div id="out">Corriendo…</div>
+  <script type="module">
+    import { run } from './runner.js';
+    import './util.test.js';
+    import './calc.test.js';
+    import './backup.test.js';
+    import './db.test.js';
+    run(document.getElementById('out'));
+  </script>
+</body>
+</html>
