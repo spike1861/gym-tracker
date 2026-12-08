@@ -9,27 +9,31 @@ import * as workout from './views/workout.js';
 import * as history from './views/history.js';
 import * as settings from './views/settings.js';
 import * as progress from './views/progress.js';
+import * as meals from './views/meals.js';
 import { disposeCharts } from './charts.js';
 
 const TABS = [
   { id: 'home', href: '#/', label: 'Inicio', icon: icons.home },
   { id: 'train', href: '#/entrenar', label: 'Entrenar', icon: icons.train },
+  { id: 'meals', href: '#/comidas', label: 'Comidas', icon: icons.food },
   { id: 'progress', href: '#/progreso', label: 'Progreso', icon: icons.progress },
   { id: 'history', href: '#/historial', label: 'Historial', icon: icons.history },
-  { id: 'settings', href: '#/ajustes', label: 'Ajustes', icon: icons.settings },
 ];
 
 const ROUTES = [
   { re: /^\/$/, view: home, tab: 'home' },
   { re: /^\/entrenar$/, view: workout, tab: 'train' },
   { re: /^\/sesion\/([\w-]+)$/, view: workout, tab: 'history', params: (m) => ({ id: m[1] }) },
+  { re: /^\/comidas$/, view: meals.main, tab: 'meals' },
+  { re: /^\/comidas\/frecuentes$/, view: meals.foodsView, tab: 'meals' },
+  { re: /^\/comidas\/(\d{4}-\d{2}-\d{2})$/, view: meals.main, tab: 'meals', params: (m) => ({ date: m[1] }) },
   { re: /^\/progreso$/, view: progress.overview, tab: 'progress' },
   { re: /^\/progreso\/ejercicio\/([\w-]+)$/, view: progress.exercise, tab: 'progress', params: (m) => ({ id: m[1] }) },
   { re: /^\/historial(?:\/(peso))?$/, view: history, tab: 'history', params: (m) => ({ tab: m[1] }) },
-  { re: /^\/ajustes$/, view: settings.main, tab: 'settings' },
-  { re: /^\/ajustes\/plantillas$/, view: settings.templates, tab: 'settings' },
-  { re: /^\/ajustes\/plantilla\/([\w-]+)$/, view: settings.templateEdit, tab: 'settings', params: (m) => ({ id: m[1] }) },
-  { re: /^\/ajustes\/ejercicios$/, view: settings.exercises, tab: 'settings' },
+  { re: /^\/ajustes$/, view: settings.main, tab: 'home' },
+  { re: /^\/ajustes\/plantillas$/, view: settings.templates, tab: 'home' },
+  { re: /^\/ajustes\/plantilla\/([\w-]+)$/, view: settings.templateEdit, tab: 'home', params: (m) => ({ id: m[1] }) },
+  { re: /^\/ajustes\/ejercicios$/, view: settings.exercises, tab: 'home' },
 ];
 
 const viewEl = document.getElementById('view');

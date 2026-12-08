@@ -9,6 +9,7 @@ const countsText = (c = {}) =>
     [c.sessions, 'entrenamiento', 'entrenamientos'],
     [c.sets, 'serie', 'series'],
     [c.bodyweight, 'pesaje', 'pesajes'],
+    [c.meals, 'comida', 'comidas'],
   ]
     .filter(([n]) => n)
     .map(([n, one, many]) => `${fmtNum(n, 0)} ${n === 1 ? one : many}`)
@@ -59,7 +60,7 @@ export async function exportBackupFlow() {
 
 export async function exportCSVFlow() {
   const files = await prepareCSVFiles();
-  return shareSheet({ title: 'Exportar CSV', files, summary: 'Series y peso corporal', onShared: () => toast('CSV exportado') });
+  return shareSheet({ title: 'Exportar CSV', files, summary: files.length > 2 ? 'Series, peso corporal y comidas' : 'Series y peso corporal', onShared: () => toast('CSV exportado') });
 }
 
 /** Abre el selector de archivos e importa. Resuelve true si importó algo. */

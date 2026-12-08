@@ -16,7 +16,7 @@ const START = { 'ex-press-banca': 50, 'ex-press-inclinado-mancuernas': 18, 'ex-p
 export async function seedDemo({ days = 150, seed = 7 } = {}) {
   const rand = rng(seed);
   const end = today();
-  const sessions = [], sets = [], bodyweight = [];
+  const sessions = [], sets = [], bodyweight = [], meals = [];
   const level = { ...START };
   const incOf = (id) => (id.includes('laterales') ? 1 : id.includes('prensa') ? 5 : 2.5);
   let t = 0;
@@ -36,9 +36,19 @@ export async function seedDemo({ days = 150, seed = 7 } = {}) {
       sessions.push(s);
     }
     if (d === 49) for (const k in level) level[k] = Math.max(0, level[k] - incOf(k) * 2); // vuelve más flojo
+    // Comidas: algunos días sí, otros no (registro irregular); ~2400 kcal y ~140 g de proteína.
+    if (d < 110 && !inBreak && rand() < 0.6) {
+      const slots = [['desayuno', '08:30', 0.22], ['almuerzo', '13:15', 0.33], ['merienda', '17:30', 0.15], ['cena', '21:00', 0.3]];
+      const dayK = 2400 + (rand() - 0.5) * 500, dayP = 140 + (rand() - 0.5) * 50;
+      for (const [slot, time, f] of slots) {
+        const kcal = Math.round(dayK * f), protein = Math.round(dayP * f * 10) / 10;
+        const fat = Math.round(kcal * 0.3 / 9 * 10) / 10;
+        meals.push({ id: uid(), date, time, slot, name: { desayuno: 'Tostadas y huevos', almuerzo: 'Pollo con arroz', merienda: 'Yogur con banana', cena: 'Carne con ensalada' }[slot], kcal, protein, fat, carbs: Math.max(0, Math.round((kcal - 4 * protein - 9 * fat) / 4 * 10) / 10), qty: null, foodId: null, source: 'manual', rawText: null, note: '' });
+      }
+    }
     if (rand() < 0.15) bodyweight.push({ id: uid(), date, time: '08:00', kg: Math.round((80 - (days - d) * 0.012 + (rand() - 0.5) * 1.2) * 10) / 10, note: '' });
   }
   const stamp = (r) => ({ ...r, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
-  await db.writeStores({ sessions: sessions.map(stamp), sets: sets.map(stamp), bodyweight: bodyweight.map(stamp) }, { clear: false });
-  return { sessions: sessions.length, sets: sets.length, bodyweight: bodyweight.length };
+  await db.writeStores({ sessions: sessions.map(stamp), sets: sets.map(stamp), bodyweight: bodyweight.map(stamp), meals: meals.map(stamp) }, { clear: false });
+  return { sessions: sessions.length, sets: sets.length, bodyweight: bodyweight.length, meals: meals.length };
 }

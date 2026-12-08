@@ -1,6 +1,6 @@
 // IndexedDB: esquema versionado con migraciones, copias de seguridad automáticas y export.
 import { uid, nowISO } from './util.js';
-import { DEFAULT_EXERCISES, DEFAULT_TEMPLATES } from './defaults.js';
+import { DEFAULT_EXERCISES, DEFAULT_TEMPLATES, DEFAULT_FOODS } from './defaults.js';
 
 export const DB_NAME = 'gym-tracker';
 const SAFETY_DB = 'gym-tracker-safety';
@@ -30,6 +30,20 @@ export const MIGRATIONS = [
       const now = nowISO();
       for (const e of DEFAULT_EXERCISES) tx.objectStore('exercises').put({ ...e, createdAt: now, updatedAt: now });
       for (const t of DEFAULT_TEMPLATES) tx.objectStore('templates').put({ ...t, createdAt: now, updatedAt: now });
+    },
+  },
+  {
+    version: 2,
+    description: 'Comidas y comidas frecuentes',
+    stores: ['meals', 'foods'],
+    schema(db, tx) {
+      db.createObjectStore('meals', { keyPath: 'id' }).createIndex('date', 'date');
+      db.createObjectStore('foods', { keyPath: 'id' });
+      for (const f of this.seed.foods()) tx.objectStore('foods').put(f);
+    },
+    // Datos iniciales de los stores nuevos: también se agregan al importar un backup anterior a esta versión.
+    seed: {
+      foods: (now = nowISO()) => DEFAULT_FOODS.map((f) => ({ ...f, createdAt: now, updatedAt: now })),
     },
   },
 ];
@@ -235,6 +249,10 @@ export function migrateDump(stores, fromVersion, migrations = MIGRATIONS) {
     for (const [store, fn] of Object.entries(m.transform || {})) {
       if (!Array.isArray(out[store])) continue;
       out[store] = out[store].map((r) => fn(r)).filter((r) => r !== null);
+    }
+    // Fecha antigua: al combinar, lo sembrado nunca pisa lo que el usuario ya editó.
+    for (const [store, make] of Object.entries(m.seed || {})) {
+      if (!Array.isArray(out[store])) out[store] = make('2000-01-01T00:00:00.000Z');
     }
   }
   return out;

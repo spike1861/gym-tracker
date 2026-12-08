@@ -1,6 +1,6 @@
 // Prueba la maquinaria de migraciones con una base temporal real de IndexedDB.
 import { describe, test, assert } from './runner.js';
-import { openDatabase, reqP, txDone, MIGRATIONS, DB_VERSION, STORES } from '../js/db.js';
+import { openDatabase, reqP, txDone, MIGRATIONS, DB_VERSION, STORES, migrateDump } from '../js/db.js';
 
 const NAME = 'gym-test-' + Date.now();
 const deleteDb = (name) => new Promise((res) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => res(); });
@@ -42,6 +42,33 @@ describe('db: migraciones', () => {
     assert.deepEqual(rows, [{ id: 'a', reps: 5, rpe: null }]);
     db.close();
     await deleteDb(NAME);
+  });
+
+  test('v1 → v2 (comidas): conserva entrenamientos y agrega comidas y frecuentes', async () => {
+    const name = NAME + '-v2';
+    let db = await openDatabase(name, MIGRATIONS.slice(0, 1));
+    let tx = db.transaction('sessions', 'readwrite');
+    tx.objectStore('sessions').put({ id: 's1', date: '2026-12-01', name: 'Push' });
+    await txDone(tx);
+    db.close();
+    db = await openDatabase(name, MIGRATIONS.slice(0, 2));
+    assert.ok(db.objectStoreNames.contains('meals'));
+    assert.ok(db.objectStoreNames.contains('foods'));
+    const s = await reqP(db.transaction('sessions').objectStore('sessions').get('s1'));
+    assert.equal(s.name, 'Push');
+    const foods = await reqP(db.transaction('foods').objectStore('foods').getAll());
+    assert.ok(foods.length >= 5, 'frecuentes de ejemplo');
+    db.close();
+    await deleteDb(name);
+  });
+
+  test('un backup v1 importado recibe las frecuentes de ejemplo (y uno v2 conserva las suyas)', () => {
+    const v1 = migrateDump({ sessions: [{ id: 's1' }] }, 1);
+    assert.ok(v1.foods.length >= 5);
+    assert.ok(v1.foods.every((f) => f.updatedAt < '2001'), 'fecha antigua para no ganar al combinar');
+    assert.equal(v1.sessions.length, 1);
+    const v2 = migrateDump({ foods: [{ id: 'mia' }] }, 2);
+    assert.deepEqual(v2.foods, [{ id: 'mia' }]);
   });
 
   test('las versiones de MIGRATIONS son consecutivas', () => {

@@ -34,13 +34,14 @@ js/db.js                    IndexedDB, MIGRATIONS, snapshots de seguridad, expor
 js/data.js                  operaciones de dominio (sesiones, series, ajustes)
 js/calc.js                  cálculos puros: 1RM, volumen, última vez, resúmenes
 js/stats.js                 series temporales para gráficas: rangos, semanas, tendencia, récords
+js/nutrition.js             macros, totales por día, series de nutrición, mantenimiento estimado
 js/charts.js                ECharts: carga diferida, tema y constructores de cada gráfica; sparklines SVG
 js/backup.js                validar/combinar/migrar backups, CSV, compartir
 js/defaults.js              ejercicios, plantillas y ajustes por defecto
 js/ui.js                    íconos, alertas, hojas, action sheets, toasts
 js/timer.js                 temporizador de descanso
 js/util.js                  fechas (claves YYYY-MM-DD locales), formato es-AR
-js/views/*.js               una vista por pantalla
+js/views/*.js               una vista por pantalla (meals.js = Comidas y Frecuentes)
 tests/                      runner + *.test.js; tests/seed.js genera datos de ejemplo (solo desarrollo)
 vendor/echarts.min.js       ECharts 6.1.0 (Apache 2.0), se carga solo al abrir Progreso
 tools/serve.py              servidor de desarrollo en la red local (sin caché)
@@ -57,7 +58,15 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
   - Las series sin marcar (`done:false`) son el plan precargado. **Todos los cálculos usan solo `done`.**
   - Al terminar un entrenamiento se descartan las series sin marcar (se avisa).
 - `bodyweight` {id, date, time, kg, note}
-- `meta` {key, value}: `settings`, `lastBackupAt`, `backupSnoozeUntil`.
+- `meals` {id, date, time, slot: desayuno|almuerzo|merienda|cena|snack, name, kcal, protein, fat, carbs,
+  qty (porciones si viene de una frecuente), foodId, source: 'manual'|'ai', rawText, note} (índice `date`)
+  - Los valores se guardan **ya multiplicados** por las porciones. Lo que no se cargó queda `null` (no 0).
+  - Si faltan las kcal y hay macros, se calculan 4/4/9 al guardar.
+  - Borrar una frecuente no cambia las comidas ya registradas.
+- `foods` (comidas frecuentes) {id, name, portion, kcal, protein, fat, carbs (por porción), order, uses, lastUsedAt, aliases[]}
+  - Las de ejemplo tienen ids fijos (`food-huevos`). En Comidas se ordenan por uso reciente, pero el orden
+    queda fijo mientras estás en la pantalla (para que no se muevan bajo el dedo).
+- `meta` {key, value}: `settings` (incluye `proteinTarget`, `kcalTarget`, null = sin objetivo), `lastBackupAt`, `backupSnoozeUntil`.
 - Todos los registros llevan `createdAt` / `updatedAt` (ISO). `updatedAt` decide al combinar backups.
 - Fechas de entrenamiento = clave local `YYYY-MM-DD` (no timestamps), así "ayer" es inequívoco.
 
@@ -66,6 +75,18 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - Carga efectiva: con peso = kg; peso corporal = último peso corporal registrado + lastre
   (si no hay peso corporal registrado → no se calcula 1RM/volumen para ese ejercicio).
 - Volumen = carga efectiva × reps, sumado por series hechas.
+
+## Comidas (etapa 3)
+- Pestañas: Inicio · Entrenar · Comidas · Progreso · Historial. Ajustes se abre con el engranaje de Inicio.
+- Un toque en una frecuente la suma (con "Deshacer" en el toast). "Otra comida" abre la hoja completa,
+  sugiere frecuentes mientras escribís y permite "Guardar como frecuente".
+- Objetivos diarios opcionales (proteína/kcal): solo una referencia gris, sin colores de "bien/mal".
+- Progreso → Nutrición: proteína y calorías por día (promedio semanal si el rango supera 120 días),
+  "Calorías y peso" como dos gráficas apiladas con el mismo eje X (nunca doble eje Y).
+- **Mantenimiento estimado** (últimas 8 semanas): promedio de kcal de los días registrados − pendiente de una
+  regresión lineal de todos los pesajes × 7700. No se hace semana a semana porque con pesajes esporádicos
+  el ruido (agua, sal) domina. Rango = error de la pendiente + error del promedio. Hace falta ≥10 días con
+  comidas y ≥3 pesajes que cubran ≥14 días; confianza baja/media/alta según cantidad de datos.
 
 ## Gráficas (etapa 2)
 - ECharts vendorizado, cargado recién al abrir Progreso (no frena el arranque). Inicio usa sparklines SVG.
@@ -86,6 +107,8 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 2. `schema(db, tx)`: crear stores/índices nuevos. `stores`: lista de stores nuevos.
 3. `transform: { store: record => record }` para cambiar registros existentes
    (devolver `null` borra el registro). **Se aplica también al importar backups viejos.**
+   `seed: { store: (now) => [registros] }` para datos iniciales de un store nuevo: `schema` los escribe y
+   al importar un backup anterior que no tiene ese store se agregan con fecha antigua (no pisan al combinar).
 4. Antes de migrar se guarda una copia automática en la base `gym-tracker-safety`
    (se ven en Ajustes → Copias automáticas, se pueden exportar o restaurar).
 5. Agregar un test en `tests/db.test.js`.
@@ -103,7 +126,7 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
   porque iOS exige que `share()` salga directo de un toque.
 - Importar: validar → "Combinar" (por id, gana `updatedAt` más nuevo, no borra nada) o
   "Reemplazar todo" (doble confirmación). Siempre se guarda una copia automática antes.
-- CSV: `series.csv` y `peso.csv` (UTF-8 con BOM, separador coma, punto decimal).
+- CSV: `series.csv`, `peso.csv` y `comidas.csv` si hay comidas (UTF-8 con BOM, separador coma, punto decimal).
 - Recordatorio discreto en Inicio si pasaron `backupReminderDays` (21) desde el último backup
   y hubo cambios. Se puede posponer.
 
@@ -115,7 +138,7 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 
 ## Etapas
 1. Registro manual + guardado + backup ✅
-2. Gráficas ✅ (proteína/calorías vs peso llegan con la etapa 3)
-3. Comidas
+2. Gráficas ✅
+3. Comidas ✅
 4. Proyección
 5. Registro con IA (texto y voz) con fallback

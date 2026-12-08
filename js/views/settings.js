@@ -23,7 +23,8 @@ export const main = {
     ]);
     el.innerHTML = `
       <div class="page">
-        <header class="page-head"><h1 class="large-title">Ajustes</h1></header>
+        ${backNav('#/', 'Inicio')}
+        <header class="page-head tight"><h1 class="large-title">Ajustes</h1></header>
 
         <div class="group-title">Entrenamiento</div>
         <div class="group">

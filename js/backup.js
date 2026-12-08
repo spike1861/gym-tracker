@@ -87,6 +87,14 @@ export function bodyweightCSV(bodyweight) {
   return toCSV(['fecha', 'hora', 'kg', 'nota'], rows);
 }
 
+const SLOT_LABEL = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', merienda: 'Merienda', cena: 'Cena', snack: 'Snack' };
+export function mealsCSV(meals) {
+  const rows = [...meals]
+    .sort((a, b) => (a.date + (a.time || '') < b.date + (b.time || '') ? -1 : 1))
+    .map((m) => [m.date, m.time || '', SLOT_LABEL[m.slot] || m.slot || '', m.name, m.qty ?? '', m.kcal ?? '', m.protein ?? '', m.carbs ?? '', m.fat ?? '', m.source || '', m.note || '']);
+  return toCSV(['fecha', 'hora', 'momento', 'comida', 'porciones', 'kcal', 'proteina_g', 'carbohidratos_g', 'grasas_g', 'origen', 'nota'], rows);
+}
+
 // ---------- archivos ----------
 export async function prepareBackupFile(data) {
   const d = data || (await db.exportData());
@@ -94,11 +102,13 @@ export async function prepareBackupFile(data) {
 }
 
 export async function prepareCSVFiles() {
-  const all = Object.fromEntries(await Promise.all(['sessions', 'sets', 'exercises', 'bodyweight'].map(async (s) => [s, await db.getAll(s)])));
-  return [
+  const all = Object.fromEntries(await Promise.all(['sessions', 'sets', 'exercises', 'bodyweight', 'meals'].map(async (s) => [s, await db.getAll(s)])));
+  const files = [
     new File([setsCSV(all)], `gym-series-${today()}.csv`, { type: 'text/csv' }),
     new File([bodyweightCSV(all.bodyweight)], `gym-peso-${today()}.csv`, { type: 'text/csv' }),
   ];
+  if (all.meals.length) files.push(new File([mealsCSV(all.meals)], `gym-comidas-${today()}.csv`, { type: 'text/csv' }));
+  return files;
 }
 
 /**

@@ -1,6 +1,6 @@
 // Service worker: la app entera queda en caché para usarla sin internet.
 // AL PUBLICAR CAMBIOS: subir VERSION (y APP_VERSION en js/version.js) y sumar archivos nuevos a ASSETS.
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const CACHE = 'gym-' + VERSION;
 const ASSETS = [
   './',
@@ -14,6 +14,7 @@ const ASSETS = [
   './js/data.js',
   './js/db.js',
   './js/defaults.js',
+  './js/nutrition.js',
   './js/router.js',
   './js/stats.js',
   './js/timer.js',
@@ -23,6 +24,7 @@ const ASSETS = [
   './js/views/backup-ui.js',
   './js/views/history.js',
   './js/views/home.js',
+  './js/views/meals.js',
   './js/views/progress.js',
   './js/views/settings.js',
   './js/views/shared.js',

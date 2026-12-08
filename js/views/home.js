@@ -6,6 +6,7 @@ import { homeSummary, personalRecords, bodyweightTrend, weekStart } from '../sta
 import { sparkline, sparkbars } from '../charts.js';
 import { sessionStats, makeBodyweightLookup, sessionKey } from '../calc.js';
 import { icons } from '../ui.js';
+import { sumMacros } from '../nutrition.js';
 import { startTilesHTML, startFlow, startPastSheet, bodyweightSheet } from './shared.js';
 import { exportBackupFlow } from './backup-ui.js';
 
@@ -76,6 +77,24 @@ export async function render(el) {
       </a>`;
   };
 
+  // Solo aparece si alguna vez registraste comidas (la pestaña Comidas está siempre a mano).
+  const mealsCard = () => {
+    if (!all.meals.length) return '';
+    const todays = all.meals.filter((m) => m.date === today());
+    const t = sumMacros(todays);
+    return `
+      <div class="section-title">Comidas de hoy</div>
+      <a class="card home-meals" href="#/comidas">
+        <div class="nm">
+          ${todays.length
+            ? `<div class="big-num">${fmtNum(t.kcal, 0)}<small> kcal</small></div>
+               <div class="sub">${fmtNum(t.protein, 0)} g de proteína${settings.proteinTarget ? ` de ${fmtNum(settings.proteinTarget, 0)}` : ''} · ${todays.length} ${todays.length === 1 ? 'comida' : 'comidas'}</div>`
+            : `<div class="big-num muted">—</div><div class="sub">Nada registrado hoy</div>`}
+        </div>
+        <span class="btn small tinted">${icons.plus} Agregar</span>
+      </a>`;
+  };
+
   const recentRows = () =>
     recent.length
       ? `<div class="group">${recent
@@ -90,9 +109,12 @@ export async function render(el) {
 
   el.innerHTML = `
     <div class="page">
-      <header class="page-head">
-        <div class="eyebrow">${esc(longDate(today()))}</div>
-        <h1 class="large-title">Inicio</h1>
+      <header class="page-head head-row">
+        <div>
+          <div class="eyebrow">${esc(longDate(today()))}</div>
+          <h1 class="large-title">Inicio</h1>
+        </div>
+        <a class="head-icon" href="#/ajustes" aria-label="Ajustes">${icons.gear}</a>
       </header>
       ${activeCard()}
       ${active ? '' : `<div class="section-title">Empezar</div>${startTilesHTML(all)}`}
@@ -109,6 +131,8 @@ export async function render(el) {
         ${bwTrend.length > 1 ? `<a href="#/progreso" class="bw-spark">${sparkline(bwTrend.map((p) => p.trend), { w: 90, h: 34 })}</a>` : ''}
         <button class="btn small tinted" data-action="bw">${icons.plus} Registrar</button>
       </div>
+
+      ${mealsCard()}
 
       <div class="section-title">Últimos entrenamientos</div>
       ${recentRows()}

@@ -58,8 +58,29 @@ export const DEFAULT_TEMPLATES = [
   { id: 'tpl-legs', name: 'Legs', order: 2, items: items('sentadilla', 'peso-muerto-rumano', 'prensa', 'curl-femoral', 'gemelos') },
 ];
 
+export const MEAL_SLOTS = {
+  desayuno: 'Desayuno',
+  almuerzo: 'Almuerzo',
+  merienda: 'Merienda',
+  cena: 'Cena',
+  snack: 'Snack',
+};
+
+// Comidas frecuentes de ejemplo (valores aproximados por porción; se pueden editar o borrar).
+const food = (id, name, portion, kcal, protein, fat, carbs, order) => ({ id: 'food-' + id, name, portion, kcal, protein, fat, carbs, order, uses: 0, lastUsedAt: null, aliases: [] });
+export const DEFAULT_FOODS = [
+  food('huevos', 'Huevos', '2 unidades', 144, 12.6, 9.6, 0.8, 0),
+  food('pollo', 'Pechuga de pollo', '150 g cocida', 248, 46.5, 5.4, 0, 1),
+  food('arroz', 'Arroz blanco', '1 taza cocido', 205, 4.3, 0.4, 44.5, 2),
+  food('yogur-griego', 'Yogur griego descremado', '170 g', 100, 17.3, 0.7, 6.1, 3),
+  food('banana', 'Banana', '1 mediana', 105, 1.3, 0.4, 27, 4),
+  food('whey', 'Proteína en polvo', '1 scoop (30 g)', 120, 24, 1.5, 3, 5),
+];
+
 export const DEFAULT_SETTINGS = {
   restSec: 90,
   defaultIncrement: 2.5,
   backupReminderDays: 21,
+  proteinTarget: null, // g por día (opcional)
+  kcalTarget: null, // kcal por día (opcional)
 };

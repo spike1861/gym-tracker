@@ -3,6 +3,7 @@ import * as db from './db.js';
 import { uid, nowISO, today, timeHM } from './util.js';
 import { DEFAULT_SETTINGS } from './defaults.js';
 import { indexByExercise, lastFromIndex, prefillSets, sessionKey } from './calc.js';
+import { scaleFood, slotForTime } from './nutrition.js';
 
 export async function getSettings() {
   return { ...DEFAULT_SETTINGS, ...(await db.getMeta('settings', {})) };
@@ -13,12 +14,12 @@ export async function saveSettings(patch) {
 }
 
 export async function loadAll() {
-  const [exercises, templates, sessions, sets, bodyweight] = await Promise.all(
-    ['exercises', 'templates', 'sessions', 'sets', 'bodyweight'].map((s) => db.getAll(s)),
+  const [exercises, templates, sessions, sets, bodyweight, meals, foods] = await Promise.all(
+    ['exercises', 'templates', 'sessions', 'sets', 'bodyweight', 'meals', 'foods'].map((s) => db.getAll(s)),
   );
   templates.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   exercises.sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  return { exercises, templates, sessions, sets, bodyweight };
+  return { exercises, templates, sessions, sets, bodyweight, meals, foods };
 }
 
 export const exMapOf = (list) => new Map(list.map((e) => [e.id, e]));
@@ -96,15 +97,44 @@ export async function saveBodyweight({ id, kg, date = today(), time = timeHM(), 
   return db.put('bodyweight', { id: id || uid(), kg, date, time, note, createdAt });
 }
 
+// ---------- comidas ----------
+export async function saveMeal(m) {
+  const time = m.time || timeHM();
+  return db.put('meals', {
+    id: m.id || uid(),
+    date: m.date || today(),
+    time,
+    slot: m.slot || slotForTime(time),
+    name: m.name || 'Comida',
+    kcal: m.kcal ?? null,
+    protein: m.protein ?? null,
+    fat: m.fat ?? null,
+    carbs: m.carbs ?? null,
+    qty: m.qty ?? null,
+    foodId: m.foodId ?? null,
+    source: m.source || 'manual',
+    rawText: m.rawText ?? null,
+    note: m.note || '',
+    createdAt: m.createdAt,
+  });
+}
+
+/** Registra una comida frecuente en un toque y la marca como usada. */
+export async function addFoodMeal(food, { date = today(), qty = 1, time = timeHM() } = {}) {
+  const meal = await saveMeal({ date, time, name: food.name, qty, foodId: food.id, ...scaleFood(food, qty) });
+  await db.put('foods', { ...food, uses: (food.uses || 0) + 1, lastUsedAt: nowISO() });
+  return meal;
+}
+
 /** ¿Conviene recordar un backup? (pasaron N días y hubo cambios desde el último) */
 export function needsBackupReminder({ lastBackupAt, snoozeUntil, settings, all, now = new Date() }) {
   if (snoozeUntil && new Date(snoozeUntil) > now) return false;
-  const latest = [...all.sessions, ...all.bodyweight, ...all.sets]
+  const latest = [...all.sessions, ...all.bodyweight, ...all.sets, ...(all.meals || [])]
     .map((r) => r.updatedAt || r.createdAt || '')
     .reduce((a, b) => (a > b ? a : b), '');
   if (!latest) return false;
   const days = settings.backupReminderDays ?? 21;
-  const ref = lastBackupAt || [...all.sessions, ...all.bodyweight].map((r) => r.createdAt || '').filter(Boolean).sort()[0];
+  const ref = lastBackupAt || [...all.sessions, ...all.bodyweight, ...(all.meals || [])].map((r) => r.createdAt || '').filter(Boolean).sort()[0];
   if (!ref) return false;
   if (lastBackupAt && latest <= lastBackupAt) return false;
   return (now - new Date(ref)) / 86400000 >= days;

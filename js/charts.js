@@ -343,6 +343,129 @@ export function bodyweightOption({ trend, from, to }) {
   };
 }
 
+/**
+ * Barras por día (o por semana en rangos largos) de un valor de nutrición. Días sin registros = sin barra.
+ * points: [{ date, value, days? }] · target: línea punteada de referencia (opcional).
+ */
+export function nutritionBarsOption({ points, from, to, color, unit, label, target = null, weekly = false }) {
+  // Solo se fija el tope si el objetivo queda arriba de los datos (para que la línea se vea); si no, ECharts redondea solo.
+  const dataMax = Math.max(0, ...points.map((p) => p.value));
+  return {
+    grid: grid(),
+    xAxis: timeAxis(from, to),
+    yAxis: valueAxis({ max: target && target >= dataMax ? niceCeil(target * 1.1) : null, axisLabel: { color: C.text, fontSize: 11, formatter: (v) => fmtNum(v, 0) } }),
+    tooltip: tooltip({
+      trigger: 'item',
+      formatter: (p) => {
+        const pt = points[p.dataIndex];
+        if (!pt) return '';
+        const title = weekly ? `Semana del ${formatDate(pt.date, { weekday: false })}` : formatDate(pt.date);
+        const rows = [{ color, kind: 'rect', value: `${fmtNum(pt.value, 0)} ${unit}`, label: weekly ? `${label} · promedio de ${pt.days} ${pt.days === 1 ? 'día' : 'días'}` : label }];
+        if (target) rows.push({ value: `${fmtNum(target, 0)} ${unit}`, label: 'objetivo' });
+        return tipHTML(title, rows);
+      },
+    }),
+    series: [{
+      type: 'bar',
+      name: label,
+      data: points.map((p) => [ts(p.date), Math.round(p.value)]),
+      barMaxWidth: 24,
+      barMinWidth: 2,
+      itemStyle: { color, borderRadius: [4, 4, 0, 0] },
+      emphasis: { itemStyle: { opacity: 0.85 } },
+      markLine: target
+        ? {
+            silent: true,
+            symbol: 'none',
+            lineStyle: { color: 'rgba(255,255,255,0.55)', type: [4, 4], width: 1 },
+            label: { show: true, position: 'insideEndTop', color: C.text, fontSize: 11, formatter: 'objetivo' },
+            data: [{ yAxis: target }],
+          }
+        : undefined,
+    }],
+  };
+}
+
+/**
+ * Calorías y peso como dos gráficas apiladas con el mismo eje de tiempo (nunca doble eje Y):
+ * arriba calorías promedio por semana, abajo la tendencia de peso.
+ */
+export function energyWeightOption({ weeks, trend, from, to, kcalColor, weightColor = C.series[0], maintenance = null }) {
+  const kcalPts = weeks.filter((w) => w.avgKcal != null);
+  const pts = trend.filter((p) => p.date >= from);
+  const trendData = [];
+  pts.forEach((p, i) => {
+    if (p.restart && i > 0) trendData.push([addDays(p.date, -1), null]);
+    trendData.push([p.date, Math.round(p.trend * 10) / 10]);
+  });
+  const weekOf = new Map(kcalPts.map((w) => [w.week, w]));
+  const x = (gi) => ({ ...timeAxis(from, to), gridIndex: gi, axisLabel: { ...timeAxis(from, to).axisLabel, show: gi === 1 } });
+  const kmax = Math.max(0, ...kcalPts.map((w) => w.avgKcal));
+  return {
+    axisPointer: { link: [{ xAxisIndex: 'all' }], ...axisPointerLine },
+    grid: [
+      { left: 4, right: 12, top: 18, height: '38%', containLabel: true },
+      { left: 4, right: 12, top: '58%', bottom: 4, containLabel: true },
+    ],
+    xAxis: [x(0), x(1)],
+    yAxis: [
+      valueAxis({ gridIndex: 0, splitNumber: 2, max: maintenance && maintenance >= kmax ? niceCeil(maintenance * 1.1) : null, axisLabel: { color: C.text, fontSize: 11, formatter: (v) => fmtNum(v, 0) } }),
+      valueAxis({ gridIndex: 1, splitNumber: 2, scale: true, axisLabel: { color: C.text, fontSize: 11, formatter: (v) => fmtNum(v, 1) } }),
+    ],
+    tooltip: tooltip({
+      trigger: 'axis',
+      axisPointer: axisPointerLine,
+      formatter: (ps) => {
+        const t = ps[0]?.value?.[0];
+        if (t == null) return '';
+        const wk = weekStartKey(keyOf(t));
+        const w = weekOf.get(wk);
+        let tr = null;
+        for (const p of pts) if (p.date <= addDays(wk, 6)) tr = p;
+        const rows = [];
+        if (w) rows.push({ color: kcalColor, kind: 'rect', value: `${fmtNum(w.avgKcal, 0)} kcal`, label: `promedio · ${w.days} ${w.days === 1 ? 'día' : 'días'}` });
+        if (tr && tr.date >= addDays(wk, -14)) rows.push({ color: weightColor, value: `${fmtKg(Math.round(tr.trend * 10) / 10)} kg`, label: 'tendencia de peso' });
+        return rows.length ? tipHTML(`Semana del ${formatDate(wk, { weekday: false })}`, rows) : '';
+      },
+    }),
+    series: [
+      {
+        type: 'bar',
+        name: 'Calorías',
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        data: kcalPts.map((w) => [ts(addDays(w.week, 3)), Math.round(w.avgKcal)]),
+        barMaxWidth: 18,
+        barMinWidth: 3,
+        itemStyle: { color: kcalColor, borderRadius: [4, 4, 0, 0] },
+        markLine: maintenance
+          ? {
+              silent: true,
+              symbol: 'none',
+              lineStyle: { color: 'rgba(255,255,255,0.55)', type: [4, 4], width: 1 },
+              label: { show: false },
+              data: [{ yAxis: maintenance }],
+            }
+          : undefined,
+      },
+      lineSeries('Peso (tendencia)', trendData, weightColor, { xAxisIndex: 1, yAxisIndex: 1, showSymbol: false }),
+    ],
+  };
+}
+
+/** Redondea hacia arriba a 1, 2 o 5 × 10^k (topes de eje legibles). */
+function niceCeil(x) {
+  const p = 10 ** Math.floor(Math.log10(x));
+  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((v) => v >= x);
+}
+
+/** Lunes de la semana de una clave de fecha. */
+function weekStartKey(k) {
+  const [y, m, d] = k.split('-').map(Number);
+  const wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+  return addDays(k, -wd);
+}
+
 /** Escala del calendario: series por día. */
 export const HEAT_PIECES = [
   { min: 1, max: 9, label: '1–9' },

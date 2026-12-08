@@ -1,5 +1,5 @@
 import { describe, test, assert } from './runner.js';
-import { validateBackup, mergeRecords, csvEscape, toCSV, setsCSV } from '../js/backup.js';
+import { validateBackup, mergeRecords, csvEscape, toCSV, setsCSV, mealsCSV } from '../js/backup.js';
 import { migrateDump } from '../js/db.js';
 import { needsBackupReminder } from '../js/data.js';
 
@@ -102,6 +102,19 @@ describe('backup: CSV', () => {
     assert.equal(lines[1], '2026-12-01,Push,Press de banca,Pecho,1,40,10,40,400,53.33');
     assert.equal(lines[2].split(',')[4], '2');
     assert.ok(lines[3].startsWith('2026-12-02'));
+  });
+});
+
+describe('backup: comidas.csv', () => {
+  test('ordena por fecha y hora, deja vacío lo que no se cargó y usa punto decimal', () => {
+    const csv = mealsCSV([
+      { date: '2026-12-02', time: '13:00', slot: 'almuerzo', name: 'Pollo, arroz', kcal: 450, protein: 40.5, carbs: 50, fat: null, qty: 1.5, source: 'manual' },
+      { date: '2026-12-01', time: '08:00', slot: 'desayuno', name: 'Huevos', kcal: 144, protein: 12.6, carbs: 0.8, fat: 9.6, qty: null, source: 'manual' },
+    ]);
+    const lines = csv.trim().split('\r\n');
+    assert.equal(lines.length, 3);
+    assert.ok(lines[1].startsWith('2026-12-01,08:00,Desayuno,Huevos,,144,12.6'));
+    assert.equal(lines[2], '2026-12-02,13:00,Almuerzo,"Pollo, arroz",1.5,450,40.5,50,,manual,');
   });
 });
 

@@ -1,6 +1,6 @@
 // Progreso: resumen con gráficas y detalle por ejercicio.
-import { loadAll, exMapOf } from '../data.js';
-import { esc, today, fmtKg, fmtNum, formatDate, daysBetween } from '../util.js';
+import { loadAll, exMapOf, getSettings } from '../data.js';
+import { esc, today, fmtKg, fmtNum, formatDate, daysBetween, addDays } from '../util.js';
 import { makeBodyweightLookup, summarizeSets, kgText } from '../calc.js';
 import { MUSCLES } from '../defaults.js';
 import {
@@ -10,7 +10,9 @@ import {
 import {
   mountChart, e1rmOption, maxWeightOption, maxRepsOption, volumeBarsOption, weeklyStackOption,
   bodyweightOption, heatmapOption, recordsOption, sparkline, C, HEAT_PIECES,
+  nutritionBarsOption, energyWeightOption,
 } from '../charts.js';
+import { dailyNutrition, nutritionSeries, weeklyEnergy, estimateMaintenance } from '../nutrition.js';
 import { icons } from '../ui.js';
 
 const RANGE_KEY = 'gym.range';
@@ -69,14 +71,14 @@ function bindCommon(el, rerender) {
 }
 
 function firstDateOf(all) {
-  const ds = [...all.sessions.map((s) => s.date), ...all.bodyweight.map((b) => b.date)].sort();
+  const ds = [...all.sessions.map((s) => s.date), ...all.bodyweight.map((b) => b.date), ...(all.meals || []).map((m) => m.date)].sort();
   return ds[0] || null;
 }
 
 // ---------- resumen ----------
 export const overview = {
   async render(el) {
-    const all = await loadAll();
+    const [all, settings] = await Promise.all([loadAll(), getSettings()]);
     const exMap = exMapOf(all.exercises);
     const bw = makeBodyweightLookup(all.bodyweight);
     const range = getRange();
@@ -85,9 +87,9 @@ export const overview = {
     const ctx = { sets: all.sets, sessions: all.sessions, exMap, bw };
     const hasTraining = all.sets.some((s) => s.done);
 
-    if (!hasTraining && !all.bodyweight.length) {
+    if (!hasTraining && !all.bodyweight.length && !all.meals.length) {
       el.innerHTML = `<div class="page"><header class="page-head"><h1 class="large-title">Progreso</h1></header>
-        <p class="hint center">Cuando registres entrenamientos o tu peso, acá vas a ver cómo evolucionás.</p></div>`;
+        <p class="hint center">Cuando registres entrenamientos, comidas o tu peso, acá vas a ver cómo evolucionás.</p></div>`;
       el.onclick = null;
       return;
     }
@@ -103,6 +105,67 @@ export const overview = {
     const prsIn = prs.filter((p) => p.date >= from);
     const names = new Map(all.exercises.map((e) => [e.id, e.name]));
     const rec = recordsOption({ prs, names, from, to });
+
+    // Nutrición
+    const daily = dailyNutrition(all.meals);
+    const protein = nutritionSeries(daily, 'protein', from, to);
+    const kcal = nutritionSeries(daily, 'kcal', from, to);
+    const hasMeals = all.meals.length > 0;
+    const weeksIn = hasMeals ? weeklyEnergy({ meals: all.meals, bodyweight: all.bodyweight, from, to }) : [];
+    // El mantenimiento se estima siempre con las últimas 8 semanas (independiente del rango elegido).
+    const maint = hasMeals ? estimateMaintenance({ meals: all.meals, bodyweight: all.bodyweight, from: addDays(to, -55), to }) : null;
+    const avg = (pts) => (pts.length ? pts.reduce((a, p) => a + p.value * p.days, 0) / pts.reduce((a, p) => a + p.days, 0) : null);
+    const loggedDays = protein.points.reduce((a, p) => a + p.days, 0);
+    const kcalDays = kcal.points.reduce((a, p) => a + p.days, 0);
+    const KCAL_COLOR = C.series[1];
+    const PROT_COLOR = C.series[6];
+    const WEIGHT_COLOR = C.series[0];
+    const maintText = () => {
+      if (!maint || maint.kcal == null) {
+        const why = maint?.reason === 'pocos-pesajes'
+          ? `pesajes que cubran al menos 2 semanas (ahora: ${maint.weighIns} ${maint.weighIns === 1 ? 'pesaje' : 'pesajes'})`
+          : `al menos 10 días con comidas registradas (ahora: ${maint?.days ?? 0})`;
+        return `Para estimar tu mantenimiento hacen falta, en las últimas 8 semanas, ${why}.`;
+      }
+      const conf = { low: 'Confianza baja: hay pocos datos, tomalo como una primera idea.', medium: 'Confianza media.', high: 'Confianza alta.' }[maint.confidence];
+      const kgw = maint.kgPerWeek;
+      const trendTxt = Math.abs(kgw) < 0.05 ? 'tu peso estuvo estable' : `tu peso ${kgw < 0 ? 'bajó' : 'subió'} ${fmtKg(r1(Math.abs(kgw)))} kg por semana`;
+      return `Mantenimiento estimado: <b>${fmtNum(maint.kcal, 0)} kcal/día</b> (probable entre ${fmtNum(maint.range[0], 0)} y ${fmtNum(maint.range[1], 0)}). En las últimas 8 semanas comiste en promedio ${fmtNum(maint.avgKcal, 0)} kcal los días que registraste y ${trendTxt}. ${conf} Supone que los días registrados son representativos y ≈7.700 kcal por kg.`;
+    };
+    const nutritionHTML = () => !hasMeals ? '' : `
+        <div class="section-title">Nutrición</div>
+        ${chartCard({
+          id: 'protein',
+          title: 'Proteína',
+          sub: protein.points.length ? `Promedio ${fmtNum(avg(protein.points), 0)} g por día registrado · ${loggedDays} ${loggedDays === 1 ? 'día' : 'días'}${protein.weekly ? ' · barras = promedio semanal' : ''}` : '',
+          height: 190,
+          empty: !protein.points.length,
+          emptyText: 'Sin comidas con proteína en este período.',
+          table: tableHTML([protein.weekly ? 'Semana' : 'Día', 'Proteína'], [...protein.points].reverse().map((p) => [formatDate(p.date, { weekday: !protein.weekly }), `${fmtNum(p.value, 0)} g`])),
+        })}
+        ${chartCard({
+          id: 'kcal',
+          title: 'Calorías',
+          sub: kcal.points.length ? `Promedio ${fmtNum(avg(kcal.points), 0)} kcal por día registrado · ${kcalDays} ${kcalDays === 1 ? 'día' : 'días'}${kcal.weekly ? ' · barras = promedio semanal' : ''}` : '',
+          height: 190,
+          empty: !kcal.points.length,
+          emptyText: 'Sin calorías registradas en este período.',
+          table: tableHTML([kcal.weekly ? 'Semana' : 'Día', 'Calorías'], [...kcal.points].reverse().map((p) => [formatDate(p.date, { weekday: !kcal.weekly }), `${fmtNum(p.value, 0)} kcal`])),
+        })}
+        ${chartCard({
+          id: 'energy',
+          title: 'Calorías y peso',
+          sub: 'Arriba: calorías promedio por semana. Abajo: tendencia de tu peso.',
+          height: 260,
+          empty: !weeksIn.some((w) => w.avgKcal != null),
+          emptyText: 'Sin calorías registradas en este período.',
+          legend: legendHTML([{ label: 'Calorías (promedio semanal)', color: KCAL_COLOR }, ...(maint?.kcal ? [{ label: 'Mantenimiento est.', color: 'rgba(255,255,255,0.55)', kind: 'dash' }] : []), { label: 'Peso (tendencia)', color: WEIGHT_COLOR, kind: 'line' }]),
+          table: tableHTML(['Semana', 'kcal/día', 'Días', 'Δ peso'], [...weeksIn].filter((w) => w.avgKcal != null).reverse().map((w) => [
+            formatDate(w.week, { weekday: false }), fmtNum(w.avgKcal, 0), String(w.days),
+            w.deltaKg == null ? '—' : `${w.deltaKg > 0 ? '+' : w.deltaKg < 0 ? '−' : ''}${fmtKg(r1(Math.abs(w.deltaKg)))} kg`,
+          ])),
+        })}
+        <p class="hint maint">${maintText()}</p>`;
 
     const exRow = (s, i) => {
       const ex = exMap.get(s.exerciseId);
@@ -182,6 +245,7 @@ export const overview = {
               <div class="sub">${fmtKg(p.best.weight)} kg × ${p.best.reps} · 1RM est. ${fmtKg(r1(p.e1rm))} kg <span class="green">(+${fmtKg(r1(p.e1rm - p.prev))})</span></div></div>
             <span class="row-value">${formatDate(p.date, { weekday: false })}</span>${icons.chevron}
           </a>`).join('')}</div>` : ''}
+        ${nutritionHTML()}
       </div>`;
 
     bindCommon(el, () => overview.render(el));
@@ -198,6 +262,11 @@ export const overview = {
       mountChart(heatNode, heat);
     }
     mount('records', rec);
+    if (hasMeals) {
+      mount('protein', nutritionBarsOption({ ...protein, from, to, color: PROT_COLOR, unit: 'g', label: 'proteína', target: settings.proteinTarget }));
+      mount('kcal', nutritionBarsOption({ ...kcal, from, to, color: KCAL_COLOR, unit: 'kcal', label: 'calorías', target: settings.kcalTarget }));
+      mount('energy', energyWeightOption({ weeks: weeksIn, trend, from, to, kcalColor: KCAL_COLOR, weightColor: WEIGHT_COLOR, maintenance: maint?.kcal }));
+    }
   },
 };
 
