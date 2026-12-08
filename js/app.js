@@ -8,10 +8,13 @@ import * as home from './views/home.js';
 import * as workout from './views/workout.js';
 import * as history from './views/history.js';
 import * as settings from './views/settings.js';
+import * as progress from './views/progress.js';
+import { disposeCharts } from './charts.js';
 
 const TABS = [
   { id: 'home', href: '#/', label: 'Inicio', icon: icons.home },
   { id: 'train', href: '#/entrenar', label: 'Entrenar', icon: icons.train },
+  { id: 'progress', href: '#/progreso', label: 'Progreso', icon: icons.progress },
   { id: 'history', href: '#/historial', label: 'Historial', icon: icons.history },
   { id: 'settings', href: '#/ajustes', label: 'Ajustes', icon: icons.settings },
 ];
@@ -20,6 +23,8 @@ const ROUTES = [
   { re: /^\/$/, view: home, tab: 'home' },
   { re: /^\/entrenar$/, view: workout, tab: 'train' },
   { re: /^\/sesion\/([\w-]+)$/, view: workout, tab: 'history', params: (m) => ({ id: m[1] }) },
+  { re: /^\/progreso$/, view: progress.overview, tab: 'progress' },
+  { re: /^\/progreso\/ejercicio\/([\w-]+)$/, view: progress.exercise, tab: 'progress', params: (m) => ({ id: m[1] }) },
   { re: /^\/historial(?:\/(peso))?$/, view: history, tab: 'history', params: (m) => ({ tab: m[1] }) },
   { re: /^\/ajustes$/, view: settings.main, tab: 'settings' },
   { re: /^\/ajustes\/plantillas$/, view: settings.templates, tab: 'settings' },
@@ -50,6 +55,7 @@ async function route() {
     return;
   }
   currentView?.destroy?.();
+  disposeCharts();
   currentView = r.view;
   for (const a of tabbar.querySelectorAll('a')) a.classList.toggle('active', a.dataset.tab === r.tab);
   // Cada render escribe en un contenedor nuevo: si el usuario navega rápido, los renders viejos no pisan nada.

@@ -100,7 +100,7 @@ function hide() {
 
 function beep() {
   try {
-    navigator.vibrate?.([200, 100, 200]);
+    if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.([200, 100, 200]);
     if (!audioCtx) return;
     const t0 = audioCtx.currentTime;
     [0, 0.22].forEach((dt) => {

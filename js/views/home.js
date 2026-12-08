@@ -1,7 +1,9 @@
-// Inicio: empezar entrenamiento, peso corporal, últimos entrenamientos, recordatorio de backup.
+// Inicio: empezar entrenamiento y panel con lo importante de un vistazo (sin rachas ni culpas).
 import * as db from '../db.js';
 import { loadAll, getSettings, activeSessionOf, exMapOf, needsBackupReminder } from '../data.js';
-import { esc, today, longDate, dayLabel, fmtKg, fmtNum, formatDate } from '../util.js';
+import { esc, today, longDate, dayLabel, fmtKg, fmtNum, formatDate, addDays } from '../util.js';
+import { homeSummary, personalRecords, bodyweightTrend, weekStart } from '../stats.js';
+import { sparkline, sparkbars } from '../charts.js';
 import { sessionStats, makeBodyweightLookup, sessionKey } from '../calc.js';
 import { icons } from '../ui.js';
 import { startTilesHTML, startFlow, startPastSheet, bodyweightSheet } from './shared.js';
@@ -20,6 +22,45 @@ export async function render(el) {
     .sort((a, b) => (sessionKey(a) < sessionKey(b) ? 1 : -1))
     .slice(0, 4);
   const showBackup = needsBackupReminder({ lastBackupAt, snoozeUntil, settings, all });
+  const ctx = { sets: all.sets, sessions: all.sessions, exMap, bw };
+  const hasTraining = all.sets.some((s) => s.done);
+  const sum = homeSummary(ctx);
+  const recentPRs = hasTraining ? personalRecords(ctx).filter((p) => p.date >= addDays(today(), -30)).slice(0, 3) : [];
+  const bwTrend = bodyweightTrend(all.bodyweight).filter((p) => p.date >= addDays(today(), -90));
+  const r1 = (n) => Math.round(n * 10) / 10;
+
+  const summaryTiles = () => {
+    if (!hasTraining) return '';
+    const wk = weekStart(today());
+    return `
+      <div class="section-title">Resumen</div>
+      <div class="tiles">
+        <a class="tile" href="#/historial">
+          <div class="tile-label">Esta semana</div>
+          ${sum.weekSessions
+            ? `<div class="tile-value">${sum.weekSessions} <small>${sum.weekSessions === 1 ? 'entreno' : 'entrenos'}</small></div>
+               <div class="sub">${sum.weekSets} series · ${fmtNum(sum.weekVolume, 0)} kg</div>`
+            : `<div class="tile-value soft">Semana nueva</div><div class="sub">Desde el lunes ${formatDate(wk, { weekday: false })}</div>`}
+        </a>
+        <a class="tile" href="#/progreso">
+          <div class="tile-label">Últimas 4 semanas</div>
+          <div class="tile-value">${sum.sessions28} <small>${sum.sessions28 === 1 ? 'entreno' : 'entrenos'}</small></div>
+          ${sparkbars(sum.weekly, { w: 132, h: 26 })}
+          <div class="tile-cap">Volumen por semana · 12 sem</div>
+        </a>
+      </div>`;
+  };
+
+  const prsCard = () =>
+    recentPRs.length
+      ? `<div class="section-title">Récords recientes</div>
+         <div class="group">${recentPRs.map((p) => `
+           <a class="row link" href="#/progreso/ejercicio/${p.exerciseId}">
+             <div class="row-main"><div class="row-label">${esc(exMap.get(p.exerciseId)?.name || '')}</div>
+               <div class="sub">${fmtKg(p.best.weight)} kg × ${p.best.reps} · 1RM est. ${fmtKg(r1(p.e1rm))} kg <span class="green">(+${fmtKg(r1(p.e1rm - p.prev))})</span></div></div>
+             <span class="row-value">${dayLabel(p.date)}</span>${icons.chevron}
+           </a>`).join('')}</div>`
+      : '';
 
   const activeCard = () => {
     if (!active) return '';
@@ -55,6 +96,8 @@ export async function render(el) {
       </header>
       ${activeCard()}
       ${active ? '' : `<div class="section-title">Empezar</div>${startTilesHTML(all)}`}
+      ${summaryTiles()}
+      ${prsCard()}
 
       <div class="section-title">Peso corporal</div>
       <div class="card stat-card">
@@ -63,6 +106,7 @@ export async function render(el) {
             ? `<div class="big-num">${fmtKg(lastBw.kg)}<small> kg</small></div><div class="sub">${dayLabel(lastBw.date)}</div>`
             : `<div class="big-num muted">—</div><div class="sub">Sin registros todavía</div>`}
         </div>
+        ${bwTrend.length > 1 ? `<a href="#/progreso" class="bw-spark">${sparkline(bwTrend.map((p) => p.trend), { w: 90, h: 34 })}</a>` : ''}
         <button class="btn small tinted" data-action="bw">${icons.plus} Registrar</button>
       </div>
 
