@@ -55,7 +55,7 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
   - Los ejercicios por defecto tienen ids fijos (`ex-press-banca`) para que backups e IA coincidan.
 - `templates` {id, name, order, items: [{exerciseId, sets, reps}]}
   - Rutinas del usuario (migración v4, `ROUTINE_*` en defaults.js, `applyRoutines` en db.js): Push, Espalda,
-    Piernas 1 y Piernas 2 (3 series por ejercicio; las reps solo valen la primera vez). Reusan los ids de las
+    Piernas 1 y Piernas 2 (Espalda con shrugs desde v5; 3 series por ejercicio; las reps solo valen la primera vez). Reusan los ids de las
     plantillas de ejemplo (`tpl-push`, `tpl-pull`, `tpl-legs`) + `tpl-legs-2`.
 - `sessions` {id, date 'YYYY-MM-DD', name, templateId, status: 'active'|'done', startedAt, endedAt,
   note, source: 'manual'|'ai', exerciseIds[] (orden)}
@@ -156,6 +156,9 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
    (devolver `null` borra el registro). **Se aplica también al importar backups viejos.**
    `seed: { store: (now) => [registros] }` para datos iniciales de un store nuevo: `schema` los escribe y
    al importar un backup anterior que no tiene ese store se agregan con fecha antigua (no pisan al combinar).
+   `async data(tx)`: cambios de datos que necesitan leer lo que hay (ej. v4 rutinas, v5 shrugs). Corren **uno
+   después del otro** dentro de la transacción de la actualización (si no, uno lee antes de que el anterior
+   escriba); si alguno falla se aborta todo. No se aplican al importar backups viejos.
 4. Antes de migrar se guarda una copia automática en la base `gym-tracker-safety`
    (se ven en Ajustes → Copias automáticas, se pueden exportar o restaurar).
 5. Agregar un test en `tests/db.test.js`.

@@ -58,17 +58,22 @@ export const MIGRATIONS = [
   {
     version: 4,
     description: 'Rutinas del usuario: Push, Espalda, Piernas 1 y Piernas 2',
-    schema(db, tx) {
+    async data(tx) {
       // Lee lo que hay y escribe dentro de la misma transacción de la actualización (no borra nada).
-      const exStore = tx.objectStore('exercises');
-      const tplStore = tx.objectStore('templates');
-      exStore.getAll().onsuccess = (e1) => {
-        tplStore.getAll().onsuccess = (e2) => {
-          const out = applyRoutines(e1.target.result, e2.target.result, nowISO());
-          for (const x of out.exercises) exStore.put(x);
-          for (const t of out.templates) tplStore.put(t);
-        };
-      };
+      const [exs, tpls] = await Promise.all([reqP(tx.objectStore('exercises').getAll()), reqP(tx.objectStore('templates').getAll())]);
+      const out = applyRoutines(exs, tpls, nowISO());
+      for (const x of out.exercises) tx.objectStore('exercises').put(x);
+      for (const t of out.templates) tx.objectStore('templates').put(t);
+    },
+  },
+  {
+    version: 5,
+    description: 'Shrugs en Espalda',
+    async data(tx) {
+      const [exs, tpls] = await Promise.all([reqP(tx.objectStore('exercises').getAll()), reqP(tx.objectStore('templates').getAll())]);
+      const out = addToTemplate(exs, tpls, { exerciseId: 'ex-encogimientos', templateId: 'tpl-pull', before: ['ex-curl-martillo', 'ex-curl-barra'], now: nowISO() });
+      for (const x of out.exercises) tx.objectStore('exercises').put(x);
+      for (const t of out.templates) tx.objectStore('templates').put(t);
     },
   },
 ];
@@ -84,6 +89,32 @@ const normName = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f
  *   Las demás plantillas no se tocan.
  * Devuelve solo los registros a escribir.
  */
+/** Busca un ejercicio por id, nombre o alias. */
+function findExercise(exercises, def) {
+  const keys = new Set([def.name, ...(def.aliases || [])].map(normName));
+  return exercises.find((e) => e.id === def.id) || exercises.find((e) => [e.name, ...(e.aliases || [])].some((n) => keys.has(normName(n)))) || null;
+}
+
+/**
+ * Agrega un ejercicio de ROUTINE_EXERCISES a una plantilla, antes del primero de `before` que esté (si no, al final).
+ * Crea el ejercicio solo si no existe (por id, nombre o alias). No toca el resto de la plantilla.
+ * Si la plantilla no existe o ya lo tiene, no hace nada con ella.
+ */
+export function addToTemplate(exercises, templates, { exerciseId, templateId, before = [], sets = 3, reps = 10, now }) {
+  const { rename, ...def } = ROUTINE_EXERCISES.find((e) => e.id === exerciseId);
+  const cur = findExercise(exercises, def);
+  const outEx = [];
+  if (!cur) outEx.push({ ...def, createdAt: now, updatedAt: now });
+  else if (cur.archived) outEx.push({ ...cur, archived: false, updatedAt: now });
+  const id = cur ? cur.id : def.id;
+  const tpl = templates.find((t) => t.id === templateId);
+  if (!tpl || tpl.items.some((i) => i.exerciseId === id)) return { exercises: outEx, templates: [] };
+  const items = [...tpl.items];
+  const at = items.findIndex((i) => before.includes(i.exerciseId));
+  items.splice(at < 0 ? items.length : at, 0, { exerciseId: id, sets, reps });
+  return { exercises: outEx, templates: [{ ...tpl, items, updatedAt: now }] };
+}
+
 export function applyRoutines(exercises, templates, now) {
   const byId = new Map(exercises.map((e) => [e.id, e]));
   const byName = new Map();
@@ -154,12 +185,17 @@ export function openDatabase(name, migrations) {
     req.onupgradeneeded = (e) => {
       const db = req.result;
       const tx = req.transaction;
-      for (const m of migrations) {
-        if (m.version > e.oldVersion) {
-          m.schema?.(db, tx, e.oldVersion);
-          runTransforms(tx, m.transform);
-        }
+      const pending = migrations.filter((m) => m.version > e.oldVersion);
+      for (const m of pending) {
+        m.schema?.(db, tx, e.oldVersion);
+        runTransforms(tx, m.transform);
       }
+      // Cambios de datos (`data`): uno después del otro, cada uno ve lo que escribió el anterior.
+      // Corren dentro de la transacción de la actualización; si alguno falla, se aborta todo (no queda a medias).
+      pending
+        .filter((m) => m.data)
+        .reduce((p, m) => p.then(() => m.data(tx)), Promise.resolve())
+        .catch((err) => { console.error('Migración fallida', err); try { tx.abort(); } catch { /* ya terminó */ } });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

@@ -1,6 +1,6 @@
 // Prueba la maquinaria de migraciones con una base temporal real de IndexedDB.
 import { describe, test, assert } from './runner.js';
-import { openDatabase, reqP, txDone, MIGRATIONS, DB_VERSION, STORES, migrateDump, applyRoutines } from '../js/db.js';
+import { openDatabase, reqP, txDone, MIGRATIONS, DB_VERSION, STORES, migrateDump, applyRoutines, addToTemplate } from '../js/db.js';
 
 const NAME = 'gym-test-' + Date.now();
 const deleteDb = (name) => new Promise((res) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => res(); });
@@ -97,7 +97,7 @@ describe('db: migraciones', () => {
     const tpl = (id) => tpls.find((t) => t.id === id);
     assert.deepEqual(['tpl-push', 'tpl-pull', 'tpl-legs', 'tpl-legs-2'].map((id) => tpl(id).name), ['Push', 'Espalda', 'Piernas 1', 'Piernas 2']);
     assert.equal(tpl('tpl-push').items.length, 7);
-    assert.equal(tpl('tpl-pull').items.length, 7);
+    assert.equal(tpl('tpl-pull').items.length, 8);
     assert.ok(tpl('tpl-legs').items.every((i) => i.sets === 3));
     assert.ok(tpl('tpl-mia'), 'las plantillas propias quedan');
     assert.equal(tpl('tpl-legs').items[2].exerciseId, 'ex-abc', 'reusa el hip thrust que ya existía');
@@ -112,6 +112,39 @@ describe('db: migraciones', () => {
     assert.equal((await reqP(db.transaction('sets').objectStore('sets').get('x1'))).weight, 80);
     db.close();
     await deleteDb(name);
+  });
+
+  test('v4 → v5: agrega shrugs a Espalda antes de los curls, sin tocar lo demás', async () => {
+    const name = NAME + '-v5';
+    let db = await openDatabase(name, MIGRATIONS.slice(0, 4));
+    let tx = db.transaction('templates', 'readwrite');
+    // El usuario sacó el curl de bíceps y cambió las series del jalón.
+    const pull = await reqP(tx.objectStore('templates').get('tpl-pull'));
+    const items = pull.items.filter((i) => i.exerciseId !== 'ex-encogimientos' && i.exerciseId !== 'ex-curl-barra').map((i) => (i.exerciseId === 'ex-jalon-pecho' ? { ...i, sets: 4 } : i));
+    tx.objectStore('templates').put({ ...pull, items });
+    await txDone(tx);
+    db.close();
+    db = await openDatabase(name, MIGRATIONS.slice(0, 5));
+    const t = await reqP(db.transaction('templates').objectStore('templates').get('tpl-pull'));
+    const ids = t.items.map((i) => i.exerciseId);
+    assert.deepEqual(ids.slice(-2), ['ex-encogimientos', 'ex-curl-martillo']);
+    assert.equal(ids.filter((x) => x === 'ex-encogimientos').length, 1);
+    assert.ok(!ids.includes('ex-curl-barra'), 'respeta lo que sacó');
+    assert.equal(t.items.find((i) => i.exerciseId === 'ex-jalon-pecho').sets, 4);
+    const shr = await reqP(db.transaction('exercises').objectStore('exercises').get('ex-encogimientos'));
+    assert.equal(shr.name, 'Encogimientos de hombros');
+    db.close();
+    await deleteDb(name);
+  });
+
+  test('agregar a una plantilla: reusa un ejercicio por alias y no duplica', () => {
+    const exs = [{ id: 'ex-x', name: 'Shrugs', aliases: [] }];
+    const tpls = [{ id: 'tpl-pull', items: [{ exerciseId: 'ex-curl-barra' }] }];
+    const r = addToTemplate(exs, tpls, { exerciseId: 'ex-encogimientos', templateId: 'tpl-pull', before: ['ex-curl-barra'], now: 'n' });
+    assert.equal(r.exercises.length, 0);
+    assert.deepEqual(r.templates[0].items.map((i) => i.exerciseId), ['ex-x', 'ex-curl-barra']);
+    const again = addToTemplate(exs, r.templates, { exerciseId: 'ex-encogimientos', templateId: 'tpl-pull', now: 'n' });
+    assert.equal(again.templates.length, 0);
   });
 
   test('rutinas: todos los ejercicios de las plantillas existen', () => {

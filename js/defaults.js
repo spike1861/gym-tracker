@@ -83,6 +83,7 @@ export const ROUTINE_EXERCISES = [
   ex('remo-maquina', 'Remo en máquina', 'espalda', { increment: 5, aliases: ['rows con máquina', 'rows con maquina', 'remo sentado en máquina'] }),
   ex('jalon-pecho', 'Jalón al pecho', 'espalda', { aliases: ['jalón', 'polea al pecho', 'lat pulldown', 'lat pulldown máquina'] }),
   ex('remo-un-brazo-45', 'Remo a un brazo en banco 45°', 'espalda', { aliases: ['single arm row', 'single arm row 45', 'remo a un brazo'] }),
+  ex('encogimientos', 'Encogimientos de hombros', 'espalda', { aliases: ['shrugs', 'shrug', 'encogimientos', 'trapecio'] }),
   ex('curl-martillo', 'Curl martillo', 'biceps', { increment: 1, aliases: ['martillo', 'bicep curl martillo', 'curl de bíceps martillo'] }),
   ex('curl-barra', 'Curl de bíceps', 'biceps', { rename: true, aliases: ['curl', 'curl de bíceps', 'curl normal', 'bicep curl', 'curl con barra'] }),
 ];
@@ -91,7 +92,7 @@ export const ROUTINE_EXERCISES = [
 const routine = (...ids) => ids.map((id) => ({ exerciseId: 'ex-' + id, sets: 3, reps: 10 }));
 export const ROUTINE_TEMPLATES = [
   { id: 'tpl-push', name: 'Push', order: 0, items: routine('press-banca', 'press-inclinado-mancuernas', 'press-militar', 'lagartijas-profundas', 'fondos', 'elevaciones-laterales', 'triceps-polea-sobre-cabeza') },
-  { id: 'tpl-pull', name: 'Espalda', order: 1, items: routine('chinup-un-brazo', 'dominadas', 'remo-maquina', 'jalon-pecho', 'remo-un-brazo-45', 'curl-martillo', 'curl-barra') },
+  { id: 'tpl-pull', name: 'Espalda', order: 1, items: routine('chinup-un-brazo', 'dominadas', 'remo-maquina', 'jalon-pecho', 'remo-un-brazo-45', 'encogimientos', 'curl-martillo', 'curl-barra') },
   { id: 'tpl-legs', name: 'Piernas 1', order: 2, items: routine('sentadilla-banco', 'peso-muerto-rumano', 'hip-thrust', 'curl-femoral', 'extension-cuadriceps') },
   { id: 'tpl-legs-2', name: 'Piernas 2', order: 3, items: routine('sentadilla-banco', 'peso-muerto-rumano', 'sentadilla-maquina', 'curl-femoral', 'extension-cuadriceps') },
 ];
