@@ -43,7 +43,7 @@ export function weekdayOf(k) {
 const n = (v) => (v == null ? '?' : String(Math.round(v * 100) / 100));
 
 /** Texto con lo que la IA necesita saber: ejercicios, plantillas, últimas sesiones, frecuentes, peso. */
-export function buildContext({ exercises, templates, sessions, sets, foods = [], meals = [], bodyweight = [], refDate, maxSessions = 15, maxMeals = 40 }) {
+export function buildContext({ exercises, templates, sessions, sets, foods = [], meals = [], bodyweight = [], refDate, maxSessions = 15, maxMeals = 150, mealDays = 21 }) {
   const lines = [];
   lines.push('EJERCICIOS (id | nombre | grupo | salto de peso | tipo | alias):');
   for (const e of exercises.filter((x) => !x.archived)) {
@@ -74,10 +74,10 @@ export function buildContext({ exercises, templates, sessions, sets, foods = [],
   for (const f of foods) lines.push(`${f.id} | ${f.name} | ${f.portion || '1 porción'} | ${n(f.kcal)} kcal, P ${n(f.protein)} g, G ${n(f.fat)} g, C ${n(f.carbs)} g`);
 
   const recentMeals = meals
-    .filter((m) => m.date <= refDate && daysBetween(m.date, refDate) <= 14)
+    .filter((m) => m.date <= refDate && daysBetween(m.date, refDate) <= mealDays)
     .sort((a, b) => (a.date + (a.time || '') < b.date + (b.time || '') ? 1 : -1))
     .slice(0, maxMeals);
-  lines.push('', 'COMIDAS RECIENTES (últimos 14 días, más reciente primero; fecha | momento | nombre | kcal, proteína, grasas, carbohidratos):');
+  lines.push('', `COMIDAS RECIENTES (últimos ${mealDays} días, más reciente primero; fecha | momento | nombre | kcal, proteína, grasas, carbohidratos):`);
   if (!recentMeals.length) lines.push('(ninguna)');
   for (const m of recentMeals) lines.push(`- ${m.date} (${weekdayOf(m.date)}) | ${m.slot} | ${m.name}${m.foodId ? ` [${m.foodId}]` : ''} | ${n(m.kcal)} kcal, P ${n(m.protein)} g, G ${n(m.fat)} g, C ${n(m.carbs)} g`);
 
@@ -115,7 +115,8 @@ Comidas (MUY IMPORTANTE):
 9. SIEMPRE estimá kcal, protein, fat y carbs (en gramos) de cada elemento. El usuario no pesa la comida: asumí porciones típicas de Argentina para un adulto que entrena y escribí en "portion" qué porción supusiste. Nunca dejes esos valores en null ni en 0 salvo que de verdad sean ~0 (agua, café solo, mate sin azúcar ≈ 0-5 kcal). Los valores son del total de esa porción, no por 100 g. Que kcal ≈ 4·protein + 4·carbs + 9·fat.
 10. Si dice cantidades ("2 huevos", "200 g de pollo", "un plato grande"), usalas para la estimación.
 11. Si coincide con una COMIDA FRECUENTE, usá su foodId, qty = porciones y sus valores × qty.
-12. Si es algo que ya comió (COMIDAS RECIENTES: mismo plato, "lo mismo que ayer", "el desayuno de siempre"), usá el mismo nombre y los mismos valores, así los registros quedan parejos.`;
+12. Si es algo que ya comió (COMIDAS RECIENTES: mismo plato, "lo mismo que ayer", "el desayuno de siempre"), usá el mismo nombre y los mismos valores, así los registros quedan parejos.
+13. "El mismo almuerzo (desayuno, cena…) que ayer / el martes / el otro día": copiá TODOS los elementos de ese momento de ese día, cada uno con su nombre y valores, con la fecha nueva. "El otro día" sin precisar = el más reciente de ese momento que no sea el mismo día; si hay varios distintos posibles, elegí el más reciente y preguntá en "questions" (nombrando el día que usaste). Si no lo encontrás en COMIDAS RECIENTES, no inventes: devolvé "meals" vacío y preguntá qué comió.`;
 
 export function buildUserMessage(text, refDate, refTime) {
   return `FECHA DE REFERENCIA: ${refDate} (${weekdayOf(refDate)}), hora ${refTime || '?'}.\n\nTEXTO DEL USUARIO:\n"""\n${text}\n"""`;

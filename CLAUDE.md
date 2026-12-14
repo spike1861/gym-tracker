@@ -126,7 +126,7 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - Llamada REST `generateContent` con la clave en el header `x-goog-api-key` (nunca en la URL),
   `responseMimeType: application/json` + `responseSchema` (si el modelo no acepta el esquema, reintenta sin él).
 - Contexto que se manda: ejercicios (id, nombre, salto, alias), plantillas, últimos 15 entrenamientos con
-  series, frecuentes, comidas de los últimos 14 días (máx. 40) y último peso. **Fecha de referencia = cuando se escribió el texto** (un pendiente
+  series, frecuentes, comidas de los últimos 21 días (máx. 150) y último peso. **Fecha de referencia = cuando se escribió el texto** (un pendiente
   procesado días después entiende "ayer" bien).
 - Respuesta pedida: `{workouts, meals, bodyweights, questions}` (cada lista exige sus campos; cada comida exige
   slot, porción supuesta, kcal y macros). **Una comida por plato**, siempre estimada (el usuario no pesa nada).

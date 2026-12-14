@@ -2,7 +2,7 @@ import { describe, test, assert } from './runner.js';
 import {
   parseAIResponse, parseJSONLoose, extractText, callGemini, listModels, buildContext, buildUserMessage,
   matchExercise, weekdayOf, norm, AIError, cleanKey, looksLikeKey, errorFromResponse,
-  pickModel, normSlot, interpretText, RESPONSE_SCHEMA,
+  pickModel, normSlot, interpretText, RESPONSE_SCHEMA, SYSTEM_PROMPT,
 } from '../js/ai.js';
 
 const exercises = [
@@ -301,3 +301,15 @@ test('contexto: comidas recientes para repetir valores', () => {
   assert.ok(!txt.includes('Muy vieja'));
 });
 
+
+test('contexto: alcanza para 3 semanas aunque se carguen muchos platos por día', () => {
+  const meals = [];
+  for (let d = 1; d <= 21; d++) for (let k = 0; k < 6; k++) {
+    const date = `2026-11-${String(30 - d + 1).padStart(2, '0')}`;
+    meals.push({ date, time: `1${k}:00`, slot: 'almuerzo', name: `Plato ${d}-${k}`, kcal: 100, protein: 1, fat: 1, carbs: 1 });
+  }
+  const txt = buildContext({ exercises, templates, sessions: [], sets: [], foods, bodyweight: [], refDate: '2026-11-30', meals });
+  assert.ok(txt.includes('Plato 1-0'));
+  assert.ok(txt.includes('Plato 21-5'), 'la comida de hace 20 días sigue');
+  assert.ok(/TODOS los elementos de ese momento/.test(SYSTEM_PROMPT));
+});
