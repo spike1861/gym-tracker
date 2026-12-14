@@ -35,6 +35,7 @@ js/data.js                  operaciones de dominio (sesiones, series, ajustes)
 js/calc.js                  cálculos puros: 1RM, volumen, última vez, resúmenes, regresión lineal
 js/stats.js                 series temporales para gráficas: rangos, semanas, tendencia, récords
 js/nutrition.js             macros, totales por día, series de nutrición, mantenimiento estimado
+js/ai.js                    Gemini (opcional): config, contexto, llamada, validación de la respuesta
 js/projection.js            proyección del 1RM (curva saturante + rango), bloques/pausas, peso para retomar
 js/charts.js                ECharts: carga diferida, tema y constructores de cada gráfica; sparklines SVG
 js/backup.js                validar/combinar/migrar backups, CSV, compartir
@@ -42,7 +43,7 @@ js/defaults.js              ejercicios, plantillas y ajustes por defecto
 js/ui.js                    íconos, alertas, hojas, action sheets, toasts
 js/timer.js                 temporizador de descanso
 js/util.js                  fechas (claves YYYY-MM-DD locales), formato es-AR
-js/views/*.js               una vista por pantalla (meals.js = Comidas y Frecuentes)
+js/views/*.js               una vista por pantalla (meals.js = Comidas y Frecuentes, ai.js = escribir/dictar, revisar, Textos)
 tests/                      runner + *.test.js; tests/seed.js genera datos de ejemplo (solo desarrollo)
 vendor/echarts.min.js       ECharts 6.1.0 (Apache 2.0), se carga solo al abrir Progreso
 tools/serve.py              servidor de desarrollo en la red local (sin caché)
@@ -67,6 +68,9 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - `foods` (comidas frecuentes) {id, name, portion, kcal, protein, fat, carbs (por porción), order, uses, lastUsedAt, aliases[]}
   - Las de ejemplo tienen ids fijos (`food-huevos`). En Comidas se ordenan por uso reciente, pero el orden
     queda fijo mientras estás en la pantalla (para que no se muevan bajo el dedo).
+- `inputs` (textos originales) {id, text, createdAt, status: 'pending'|'saved'|'manual'|'discarded', error,
+  draft (borrador de la IA sin confirmar), savedRefs[{store,id}], model}. Las sesiones creadas desde un texto
+  llevan `source:'ai'` e `inputId`; las comidas `source:'ai'` y `rawText`.
 - `meta` {key, value}: `settings` (incluye `proteinTarget`, `kcalTarget`, null = sin objetivo), `lastBackupAt`, `backupSnoozeUntil`.
 - Todos los registros llevan `createdAt` / `updatedAt` (ISO). `updatedAt` decide al combinar backups.
 - Fechas de entrenamiento = clave local `YYYY-MM-DD` (no timestamps), así "ayer" es inequívoco.
@@ -103,6 +107,22 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - **Retomar:** factor por días sin hacerlo (≤21: 100%, ≤42: 95%, ≤90: 90%, ≤180: 85%, más: 80%) × cada serie
   de la última vez, redondeado al salto del ejercicio más cercano. En Entrenar aparece como aviso con
   "Usar" (no cambia nada solo); deja de aparecer si ya bajaste el peso. Es una regla práctica, no un modelo.
+
+## Registro con IA (etapa 5) — opcional
+- Clave y modelo de Gemini en **localStorage** (`gym.ai`), solo en el teléfono, **nunca en backups**.
+  Modelo por defecto `gemini-2.5-flash`; Ajustes lista los disponibles para la clave (`models` de la API).
+- Flujo: "Contalo con palabras" (Inicio, Entrenar, Comidas, Textos) → el texto se guarda **primero** en
+  `inputs` como pendiente → si hay clave, `#/ia/:id` llama a Gemini → revisión editable → solo al tocar
+  "Guardar" se crean sesiones/series/comidas/pesajes (y ejercicios nuevos). Sin clave, sin red o con error:
+  queda pendiente (con el motivo) para reintentar, editar, marcar "Ya lo cargué a mano" o borrar.
+- Dictado: Web Speech API si existe (es-AR); si no, el micrófono del teclado de iOS.
+- Llamada REST `generateContent` con la clave en el header `x-goog-api-key` (nunca en la URL),
+  `responseMimeType: application/json` + `responseSchema` (si el modelo no acepta el esquema, reintenta sin él).
+- Contexto que se manda: ejercicios (id, nombre, salto, alias), plantillas, últimos 15 entrenamientos con
+  series, frecuentes y último peso. **Fecha de referencia = cuando se escribió el texto** (un pendiente
+  procesado días después entiende "ayer" bien).
+- `parseAIResponse` valida todo (fechas no futuras, series en rango, ejercicios por id/nombre/alias sin
+  tildes, nuevos marcados, comidas con kcal 4/4/9 o frecuente × porciones, peso 20–400) y devuelve avisos.
 
 ## Gráficas (etapa 2)
 - ECharts vendorizado, cargado recién al abrir Progreso (no frena el arranque). Inicio usa sparklines SVG.
@@ -157,4 +177,4 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 2. Gráficas ✅
 3. Comidas ✅
 4. Proyección ✅
-5. Registro con IA (texto y voz) con fallback
+5. Registro con IA (texto y voz) con fallback ✅

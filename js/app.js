@@ -10,6 +10,7 @@ import * as history from './views/history.js';
 import * as settings from './views/settings.js';
 import * as progress from './views/progress.js';
 import * as meals from './views/meals.js';
+import * as aiViews from './views/ai.js';
 import { disposeCharts } from './charts.js';
 
 const TABS = [
@@ -30,6 +31,8 @@ const ROUTES = [
   { re: /^\/progreso$/, view: progress.overview, tab: 'progress' },
   { re: /^\/progreso\/ejercicio\/([\w-]+)$/, view: progress.exercise, tab: 'progress', params: (m) => ({ id: m[1] }) },
   { re: /^\/historial(?:\/(peso))?$/, view: history, tab: 'history', params: (m) => ({ tab: m[1] }) },
+  { re: /^\/ia\/([\w-]+)$/, view: aiViews.review, tab: 'home', params: (m) => ({ id: m[1] }) },
+  { re: /^\/textos$/, view: aiViews.list, tab: 'home' },
   { re: /^\/ajustes$/, view: settings.main, tab: 'home' },
   { re: /^\/ajustes\/plantillas$/, view: settings.templates, tab: 'home' },
   { re: /^\/ajustes\/plantilla\/([\w-]+)$/, view: settings.templateEdit, tab: 'home', params: (m) => ({ id: m[1] }) },

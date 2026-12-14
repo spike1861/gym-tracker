@@ -6,6 +6,7 @@ import { esc, today, addDays, dayLabel, formatDate, longDate, fmtNum, parseNum, 
 import { MEAL_SLOTS } from '../defaults.js';
 import { sumMacros, scaleFood, normalizeMacros, slotForTime, sortFoods } from '../nutrition.js';
 import { icons, openSheet, actionSheet, confirmDialog, toast, selectOnFocus } from '../ui.js';
+import { openCapture } from './ai.js';
 
 // Colores fijos por macro (paleta de las gráficas; la proteína es violeta en todos lados, el azul es el peso).
 export const MACRO_COLORS = { protein: '#9887ef', carbs: '#00a888', fat: '#d28e05' };
@@ -131,6 +132,7 @@ export const main = {
           <button class="food-tile add" data-action="add">${icons.plus}<span class="food-name">Otra comida</span></button>
         </div>
         ${foods.length > 8 ? `<button class="link-btn center" data-action="more-foods">Ver todas las frecuentes (${foods.length})</button>` : ''}
+        <button class="link-btn center" data-action="ai">${icons.sparkle} Describir con palabras</button>
         <p class="hint">Un toque en una frecuente la suma ${isToday ? 'ahora' : 'a este día'}. Tocá una comida para cambiar la cantidad o los valores.</p>
 
         ${dayMeals.length
@@ -172,6 +174,8 @@ export const main = {
         case 'add':
           if (await mealSheet({ date, foods: all.foods })) rerender();
           return;
+        case 'ai':
+          return openCapture({ placeholder: 'Ej: almorcé milanesa con puré y a la tarde un yogur con banana' });
         case 'edit': {
           const meal = all.meals.find((m) => m.id === b.dataset.id);
           if (meal && (await mealSheet({ meal, date, foods: all.foods }))) rerender();

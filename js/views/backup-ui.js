@@ -10,6 +10,7 @@ const countsText = (c = {}) =>
     [c.sets, 'serie', 'series'],
     [c.bodyweight, 'pesaje', 'pesajes'],
     [c.meals, 'comida', 'comidas'],
+    [c.inputs, 'texto', 'textos'],
   ]
     .filter(([n]) => n)
     .map(([n, one, many]) => `${fmtNum(n, 0)} ${n === 1 ? one : many}`)

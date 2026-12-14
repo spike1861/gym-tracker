@@ -9,6 +9,7 @@ import { MUSCLES } from '../defaults.js';
 import { icons, openSheet, actionSheet, confirmDialog, toast, selectOnFocus } from '../ui.js';
 import { startRest, unlockAudio, stopRest } from '../timer.js';
 import { startTilesHTML, startFlow, startPastSheet, exercisePicker } from './shared.js';
+import { openCapture } from './ai.js';
 
 let elapsedTimer = null;
 export function destroy() {
@@ -504,12 +505,14 @@ function renderStart(el, all) {
       <header class="page-head"><h1 class="large-title">Entrenar</h1></header>
       <div class="section-title">¿Qué toca hoy?</div>
       ${startTilesHTML(all)}
+      <button class="link-btn center" data-action="ai">${icons.sparkle} Contar un entrenamiento con palabras</button>
     </div>`;
   el.onclick = (e) => {
     const b = e.target.closest('[data-action]');
     if (!b) return;
     if (b.dataset.action === 'start') startFlow(b.dataset.id);
     if (b.dataset.action === 'start-past') startPastSheet(all);
+    if (b.dataset.action === 'ai') openCapture({ placeholder: 'Ej: ayer hice piernas, sentadilla 4x8 con 80 y prensa 3x12 con 160' });
   };
   el.onchange = null;
 }

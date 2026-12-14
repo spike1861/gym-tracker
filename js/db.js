@@ -46,6 +46,15 @@ export const MIGRATIONS = [
       foods: (now = nowISO()) => DEFAULT_FOODS.map((f) => ({ ...f, createdAt: now, updatedAt: now })),
     },
   },
+  {
+    version: 3,
+    description: 'Textos originales (registro con IA y pendientes)',
+    stores: ['inputs'],
+    schema(db) {
+      // {id, text, createdAt, status: 'pending'|'saved'|'manual'|'discarded', error, savedRefs[], model}
+      db.createObjectStore('inputs', { keyPath: 'id' }).createIndex('status', 'status');
+    },
+  },
 ];
 
 export const DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

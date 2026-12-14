@@ -1,6 +1,6 @@
 // Operaciones de dominio sobre la base (sesiones, series, peso, ajustes).
 import * as db from './db.js';
-import { uid, nowISO, today, timeHM } from './util.js';
+import { uid, nowISO, today, timeHM, toDateKey } from './util.js';
 import { DEFAULT_SETTINGS } from './defaults.js';
 import { indexByExercise, lastFromIndex, prefillSets, sessionKey } from './calc.js';
 import { scaleFood, slotForTime } from './nutrition.js';
@@ -14,12 +14,12 @@ export async function saveSettings(patch) {
 }
 
 export async function loadAll() {
-  const [exercises, templates, sessions, sets, bodyweight, meals, foods] = await Promise.all(
-    ['exercises', 'templates', 'sessions', 'sets', 'bodyweight', 'meals', 'foods'].map((s) => db.getAll(s)),
+  const [exercises, templates, sessions, sets, bodyweight, meals, foods, inputs] = await Promise.all(
+    ['exercises', 'templates', 'sessions', 'sets', 'bodyweight', 'meals', 'foods', 'inputs'].map((s) => db.getAll(s)),
   );
   templates.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   exercises.sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  return { exercises, templates, sessions, sets, bodyweight, meals, foods };
+  return { exercises, templates, sessions, sets, bodyweight, meals, foods, inputs };
 }
 
 export const exMapOf = (list) => new Map(list.map((e) => [e.id, e]));
@@ -124,6 +124,73 @@ export async function addFoodMeal(food, { date = today(), qty = 1, time = timeHM
   const meal = await saveMeal({ date, time, name: food.name, qty, foodId: food.id, ...scaleFood(food, qty) });
   await db.put('foods', { ...food, uses: (food.uses || 0) + 1, lastUsedAt: nowISO() });
   return meal;
+}
+
+// ---------- textos originales (registro con IA / pendientes) ----------
+/** Guarda el texto tal cual, con fecha y hora, ANTES de intentar nada con la IA: así nunca se pierde. */
+export async function saveInput(text) {
+  return db.put('inputs', { id: uid(), text: text.trim(), status: 'pending', error: null, draft: null, savedRefs: [], model: null });
+}
+
+export async function updateInput(input, patch) {
+  return db.put('inputs', { ...input, ...patch });
+}
+
+/** Fecha y hora locales en que se escribió el texto ("ayer" es relativo a ese día, aunque se procese después). */
+export function inputMoment(input) {
+  const d = new Date(input.createdAt);
+  return { date: toDateKey(d), time: timeHM(d) };
+}
+
+/**
+ * Guarda los registros que el usuario confirmó en la revisión. Crea los ejercicios nuevos.
+ * Devuelve las referencias guardadas ({store, id}) y marca el texto como guardado.
+ */
+export async function saveAIEntries(input, entries, model = null) {
+  const refs = [];
+  const exercises = await db.getAll('exercises');
+  const created = new Map(); // nombre normalizado → id (un mismo ejercicio nuevo en varias entradas = uno solo)
+  const normName = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const exerciseIdFor = async (ex) => {
+    if (ex.exerciseId) return ex.exerciseId;
+    const k = normName(ex.name);
+    const existing = exercises.find((e) => normName(e.name) === k);
+    if (existing) return existing.id;
+    if (created.has(k)) return created.get(k);
+    const rec = { id: 'ex-' + uid(), name: ex.name, muscle: ex.muscle || 'otro', kind: 'weight', increment: 2.5, restSec: null, aliases: [], archived: false };
+    await db.put('exercises', rec);
+    created.set(k, rec.id);
+    refs.push({ store: 'exercises', id: rec.id });
+    return rec.id;
+  };
+  const at = inputMoment(input);
+  for (const e of entries) {
+    if (e.type === 'workout') {
+      const session = {
+        id: uid(), date: e.date, name: e.name, templateId: e.templateId || null, status: 'done',
+        startedAt: `${e.date}T${e.date === at.date ? at.time : '12:00'}:00`, endedAt: `${e.date}T${e.date === at.date ? at.time : '12:00'}:00`,
+        note: e.note || '', source: 'ai', exerciseIds: [], inputId: input.id,
+      };
+      const sets = [];
+      for (const ex of e.exercises) {
+        const exId = await exerciseIdFor(ex);
+        if (!session.exerciseIds.includes(exId)) session.exerciseIds.push(exId);
+        const startOrder = sets.filter((x) => x.exerciseId === exId).length;
+        sets.push(...makeSets(session.id, exId, ex.sets.map((s) => ({ ...s, done: true })), startOrder));
+      }
+      await db.put('sessions', session);
+      await db.putMany('sets', sets);
+      refs.push({ store: 'sessions', id: session.id });
+    } else if (e.type === 'meal') {
+      const m = await saveMeal({ ...e, time: e.time || (e.date === at.date ? at.time : null), source: 'ai', rawText: input.text });
+      refs.push({ store: 'meals', id: m.id });
+    } else if (e.type === 'bodyweight') {
+      const b = await saveBodyweight({ kg: e.kg, date: e.date, time: e.date === at.date ? at.time : '', note: '' });
+      refs.push({ store: 'bodyweight', id: b.id });
+    }
+  }
+  await updateInput(input, { status: 'saved', savedRefs: refs, error: null, draft: null, model });
+  return refs;
 }
 
 /** ¿Conviene recordar un backup? (pasaron N días y hubo cambios desde el último) */

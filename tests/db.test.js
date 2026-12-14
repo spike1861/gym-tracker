@@ -62,6 +62,21 @@ describe('db: migraciones', () => {
     await deleteDb(name);
   });
 
+  test('v2 → v3 (textos): agrega el store de textos sin tocar comidas', async () => {
+    const name = NAME + '-v3';
+    let db = await openDatabase(name, MIGRATIONS.slice(0, 2));
+    let tx = db.transaction('meals', 'readwrite');
+    tx.objectStore('meals').put({ id: 'm1', date: '2026-12-01', name: 'Pollo' });
+    await txDone(tx);
+    db.close();
+    db = await openDatabase(name, MIGRATIONS.slice(0, 3));
+    assert.ok(db.objectStoreNames.contains('inputs'));
+    assert.ok(db.transaction('inputs').objectStore('inputs').indexNames.contains('status'));
+    assert.equal((await reqP(db.transaction('meals').objectStore('meals').get('m1'))).name, 'Pollo');
+    db.close();
+    await deleteDb(name);
+  });
+
   test('un backup v1 importado recibe las frecuentes de ejemplo (y uno v2 conserva las suyas)', () => {
     const v1 = migrateDump({ sessions: [{ id: 's1' }] }, 1);
     assert.ok(v1.foods.length >= 5);

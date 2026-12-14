@@ -9,6 +9,7 @@ import { icons } from '../ui.js';
 import { sumMacros } from '../nutrition.js';
 import { startTilesHTML, startFlow, startPastSheet, bodyweightSheet } from './shared.js';
 import { exportBackupFlow } from './backup-ui.js';
+import { openCapture } from './ai.js';
 
 export async function render(el) {
   const [all, settings, lastBackupAt, snoozeUntil] = await Promise.all([
@@ -29,6 +30,7 @@ export async function render(el) {
   const recentPRs = hasTraining ? personalRecords(ctx).filter((p) => p.date >= addDays(today(), -30)).slice(0, 3) : [];
   const bwTrend = bodyweightTrend(all.bodyweight).filter((p) => p.date >= addDays(today(), -90));
   const r1 = (n) => Math.round(n * 10) / 10;
+  const pendingCount = all.inputs.filter((x) => x.status === 'pending').length;
 
   const summaryTiles = () => {
     if (!hasTraining) return '';
@@ -116,6 +118,12 @@ export async function render(el) {
         </div>
         <a class="head-icon" href="#/ajustes" aria-label="Ajustes">${icons.gear}</a>
       </header>
+      <button class="card ai-cta" data-action="ai">
+        <span class="ai-cta-icon">${icons.sparkle}</span>
+        <span class="ai-cta-main"><span class="ai-cta-title">Contalo con palabras</span><span class="sub">Escribí o dictá lo que entrenaste, comiste o pesaste</span></span>
+        ${icons.chevron}
+      </button>
+      ${pendingCount ? `<a class="pending-note" href="#/textos">${pendingCount} ${pendingCount === 1 ? 'texto pendiente' : 'textos pendientes'} · Ver</a>` : ''}
       ${activeCard()}
       ${active ? '' : `<div class="section-title">Empezar</div>${startTilesHTML(all)}`}
       ${summaryTiles()}
@@ -150,6 +158,7 @@ export async function render(el) {
     const b = e.target.closest('[data-action]');
     if (!b) return;
     switch (b.dataset.action) {
+      case 'ai': if (await openCapture()) render(el); return;
       case 'start': return startFlow(b.dataset.id);
       case 'start-past': return startPastSheet(all);
       case 'bw': if (await bodyweightSheet(null, lastBw?.kg)) render(el); return;

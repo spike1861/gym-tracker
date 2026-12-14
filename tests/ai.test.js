@@ -1,0 +1,201 @@
+import { describe, test, assert } from './runner.js';
+import {
+  parseAIResponse, parseJSONLoose, extractText, callGemini, listModels, buildContext, buildUserMessage,
+  matchExercise, weekdayOf, norm, AIError,
+} from '../js/ai.js';
+
+const exercises = [
+  { id: 'ex-press-banca', name: 'Press de banca', muscle: 'pecho', kind: 'weight', increment: 2.5, aliases: ['banca', 'pecho plano'] },
+  { id: 'ex-sentadilla', name: 'Sentadilla', muscle: 'cuadriceps', kind: 'weight', increment: 2.5, aliases: [] },
+  { id: 'ex-dominadas', name: 'Dominadas', muscle: 'espalda', kind: 'bodyweight', increment: 2.5, aliases: [] },
+  { id: 'ex-viejo', name: 'Pullover', muscle: 'pecho', kind: 'weight', archived: true, aliases: [] },
+];
+const foods = [{ id: 'food-huevos', name: 'Huevos', portion: '2 unidades', kcal: 144, protein: 12.6, fat: 9.6, carbs: 0.8 }];
+const templates = [{ id: 'tpl-legs', name: 'Legs', items: [{ exerciseId: 'ex-sentadilla' }] }];
+const ctx = { exercises, foods, templates, refDate: '2026-12-08' };
+
+async function rejects(p, code) {
+  try { await p; } catch (e) {
+    assert.ok(e instanceof AIError, 'esperaba AIError, obtuve ' + e);
+    if (code) assert.equal(e.code, code);
+    return e;
+  }
+  throw new Error('esperaba un error');
+}
+const fakeFetch = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const geminiOK = (text) => ({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }] });
+
+describe('IA: leer la respuesta de Gemini', () => {
+  test('JSON limpio, entre ``` o con texto alrededor', () => {
+    assert.deepEqual(parseJSONLoose('{"entries":[]}'), { entries: [] });
+    assert.deepEqual(parseJSONLoose('```json\n{"entries":[1]}\n```'), { entries: [1] });
+    assert.deepEqual(parseJSONLoose('Acá va: {"entries":[2]} listo'), { entries: [2] });
+  });
+  test('JSON roto → error de formato', async () => {
+    await rejects(Promise.resolve().then(() => parseJSONLoose('{"entries": [')), 'formato');
+  });
+  test('extrae texto e ignora los "pensamientos" del modelo', () => {
+    assert.equal(extractText({ candidates: [{ content: { parts: [{ text: 'pienso…', thought: true }, { text: '{"a":1}' }] } }] }), '{"a":1}');
+  });
+  test('respuesta bloqueada o vacía → error claro', async () => {
+    await rejects(Promise.resolve().then(() => extractText({ promptFeedback: { blockReason: 'SAFETY' } })), 'bloqueado');
+    await rejects(Promise.resolve().then(() => extractText({ candidates: [{ content: { parts: [] }, finishReason: 'MAX_TOKENS' }] })), 'formato');
+  });
+});
+
+describe('IA: validación de entrenamientos', () => {
+  test('reconoce ejercicios por id, nombre o alias (sin tildes ni mayúsculas)', () => {
+    assert.equal(matchExercise({ exerciseId: 'ex-sentadilla' }, exercises).id, 'ex-sentadilla');
+    assert.equal(matchExercise({ exerciseId: 'inventado', name: 'BANCA' }, exercises).id, 'ex-press-banca');
+    assert.equal(matchExercise({ name: 'Sentadílla' }, exercises).id, 'ex-sentadilla');
+    assert.equal(matchExercise({ name: 'Hip thrust' }, exercises), null);
+  });
+  test('arma el entrenamiento, marca ejercicios nuevos y descarta series inválidas', () => {
+    const r = parseAIResponse(JSON.stringify({
+      entries: [{
+        type: 'workout', date: '2026-12-07', name: null, templateId: 'tpl-legs',
+        exercises: [
+          { exerciseId: 'ex-sentadilla', name: 'Sentadilla', sets: [{ weight: 80, reps: 8 }, { weight: 80, reps: 0 }, { weight: '82,5', reps: 6 }] },
+          { exerciseId: null, name: 'hip thrust', muscle: 'gluteos', sets: [{ weight: 100, reps: 10 }] },
+          { exerciseId: null, name: 'Sentadilla', sets: [{ weight: 85, reps: 5 }] },
+          { exerciseId: null, name: 'Estocadas', sets: [] },
+        ],
+      }],
+    }), ctx);
+    const w = r.entries[0];
+    assert.equal(w.name, 'Legs', 'nombre de la plantilla');
+    assert.equal(w.date, '2026-12-07');
+    const sq = w.exercises.find((e) => e.exerciseId === 'ex-sentadilla');
+    assert.deepEqual(sq.sets, [{ weight: 80, reps: 8 }, { weight: 82.5, reps: 6 }, { weight: 85, reps: 5 }], 'une duplicados y acepta coma decimal');
+    const ht = w.exercises.find((e) => e.isNew);
+    assert.equal(ht.name, 'Hip thrust');
+    assert.equal(ht.muscle, 'gluteos');
+    assert.ok(r.warnings.some((x) => x.includes('Estocadas')));
+  });
+  test('peso corporal: lastre 0 es válido', () => {
+    const r = parseAIResponse({ entries: [{ type: 'workout', date: '2026-12-08', exercises: [{ name: 'dominadas', sets: [{ weight: 0, reps: 8 }] }] }] }, ctx);
+    assert.deepEqual(r.entries[0].exercises[0].sets, [{ weight: 0, reps: 8 }]);
+  });
+  test('ejercicios archivados no se reconocen por id falso', () => {
+    const r = parseAIResponse({ entries: [{ type: 'workout', date: '2026-12-08', exercises: [{ exerciseId: 'ex-nope', name: 'Remo con mancuerna', sets: [{ weight: 20, reps: 10 }] }] }] }, ctx);
+    assert.ok(r.entries[0].exercises[0].isNew);
+  });
+  test('fechas: futuras o inválidas pasan a la fecha del texto, con aviso', () => {
+    const r = parseAIResponse({ entries: [
+      { type: 'bodyweight', date: '2026-12-25', kg: 80 },
+      { type: 'bodyweight', date: 'ayer', kg: 80.26 },
+    ] }, ctx);
+    assert.deepEqual(r.entries.map((e) => e.date), ['2026-12-08', '2026-12-08']);
+    assert.equal(r.entries[1].kg, 80.3);
+    assert.equal(r.warnings.length, 2);
+  });
+});
+
+describe('IA: validación de comidas y peso', () => {
+  test('comida estimada: calcula kcal si faltan y elige momento por la hora', () => {
+    const r = parseAIResponse({ entries: [{ type: 'meal', date: '2026-12-08', time: '21:30', name: 'Milanesa con puré', protein: 40, carbs: 50, fat: 20 }] }, ctx);
+    const m = r.entries[0];
+    assert.equal(m.kcal, 540);
+    assert.equal(m.slot, 'cena');
+    assert.equal(m.foodId, null);
+  });
+  test('frecuente: usa la frecuente × porciones si no vienen valores', () => {
+    const r = parseAIResponse({ entries: [{ type: 'meal', date: '2026-12-08', slot: 'desayuno', foodId: 'food-huevos', qty: 2 }] }, ctx);
+    const m = r.entries[0];
+    assert.equal(m.name, 'Huevos');
+    assert.equal(m.qty, 2);
+    assert.equal(m.kcal, 288);
+    assert.equal(m.protein, 25.2);
+  });
+  test('peso corporal fuera de rango se descarta', () => {
+    const r = parseAIResponse({ entries: [{ type: 'bodyweight', date: '2026-12-08', kg: 8 }], questions: ['¿Quisiste decir 80 kg?'] }, ctx);
+    assert.equal(r.entries.length, 0);
+    assert.equal(r.questions[0], '¿Quisiste decir 80 kg?');
+  });
+  test('nada para registrar ni preguntas → error "vacío"', async () => {
+    await rejects(Promise.resolve().then(() => parseAIResponse('{"entries":[]}', ctx)), 'vacio');
+  });
+  test('sin lista de entries → error de formato', async () => {
+    await rejects(Promise.resolve().then(() => parseAIResponse('{"hola":1}', ctx)), 'formato');
+  });
+});
+
+describe('IA: llamada y errores', () => {
+  test('sin clave no llama', async () => {
+    let called = false;
+    await rejects(callGemini({ key: '', model: 'm', system: '', user: '', fetchImpl: async () => { called = true; } }), 'sin-clave');
+    assert.ok(!called);
+  });
+  test('manda la clave en un header (no en la URL) y devuelve el texto', async () => {
+    let req;
+    const txt = await callGemini({ key: 'K123', model: 'gemini-x', system: 's', user: 'u', fetchImpl: async (url, init) => { req = { url, init }; return fakeFetch(200, geminiOK('{"entries":[]}'))(); } });
+    assert.equal(txt, '{"entries":[]}');
+    assert.ok(!req.url.includes('K123'));
+    assert.equal(req.init.headers['x-goog-api-key'], 'K123');
+    assert.ok(req.url.endsWith('/models/gemini-x:generateContent'));
+    assert.equal(JSON.parse(req.init.body).generationConfig.responseMimeType, 'application/json');
+  });
+  test('errores de la API → mensajes claros', async () => {
+    const call = (status, body) => callGemini({ key: 'k', model: 'm', system: '', user: '', fetchImpl: fakeFetch(status, body) });
+    await rejects(call(400, { error: { message: 'API key not valid. Please pass a valid API key.' } }), 'clave');
+    await rejects(call(403, { error: { message: 'denied' } }), 'clave');
+    await rejects(call(404, { error: { message: 'models/x is not found' } }), 'modelo');
+    await rejects(call(429, { error: { message: 'quota' } }), 'limite');
+    await rejects(call(503, {}), 'servicio');
+  });
+  test('sin red → error "sin-red"', async () => {
+    await rejects(callGemini({ key: 'k', model: 'm', system: '', user: '', fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), 'sin-red');
+  });
+  test('si el modelo no acepta el esquema, reintenta una vez sin él', async () => {
+    const bodies = [];
+    const txt = await callGemini({
+      key: 'k', model: 'm', system: '', user: '',
+      fetchImpl: async (url, init) => {
+        bodies.push(JSON.parse(init.body));
+        return bodies.length === 1 ? fakeFetch(400, { error: { message: 'Invalid JSON payload: response_schema not supported' } })() : fakeFetch(200, geminiOK('{"entries":[]}'))();
+      },
+    });
+    assert.equal(txt, '{"entries":[]}');
+    assert.ok(bodies[0].generationConfig.responseSchema);
+    assert.ok(!bodies[1].generationConfig.responseSchema);
+  });
+  test('lista solo modelos de texto Gemini', async () => {
+    const list = await listModels('k', fakeFetch(200, { models: [
+      { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-2.5-flash-preview-tts', supportedGenerationMethods: ['generateContent'] },
+    ] }));
+    assert.deepEqual(list.map((m) => m.id), ['gemini-2.5-flash']);
+  });
+});
+
+describe('IA: contexto', () => {
+  test('día de la semana y mensaje con fecha de referencia', () => {
+    assert.equal(weekdayOf('2026-12-08'), 'martes');
+    assert.ok(buildUserMessage('ayer piernas', '2026-12-08', '18:30').includes('2026-12-08 (martes)'));
+    assert.equal(norm('  Sentadílla  BÚLGARA '), 'sentadilla bulgara');
+  });
+  test('incluye ejercicios activos, plantillas, últimas sesiones con series y frecuentes', () => {
+    const txt = buildContext({
+      exercises, templates, foods, bodyweight: [{ date: '2026-12-01', kg: 80.2 }],
+      sessions: [
+        { id: 's1', date: '2026-12-01', name: 'Legs', templateId: 'tpl-legs', startedAt: '1' },
+        { id: 's2', date: '2026-12-20', name: 'Futuro', startedAt: '2' },
+      ],
+      sets: [
+        { sessionId: 's1', exerciseId: 'ex-sentadilla', order: 0, weight: 80, reps: 8, done: true },
+        { sessionId: 's1', exerciseId: 'ex-sentadilla', order: 1, weight: 82.5, reps: 6, done: true },
+        { sessionId: 's1', exerciseId: 'ex-sentadilla', order: 2, weight: 85, reps: 5, done: false },
+        { sessionId: 's2', exerciseId: 'ex-sentadilla', order: 0, weight: 90, reps: 5, done: true },
+      ],
+      refDate: '2026-12-08',
+    });
+    assert.ok(txt.includes('ex-press-banca | Press de banca'));
+    assert.ok(!txt.includes('Pullover'), 'sin archivados');
+    assert.ok(txt.includes('2026-12-01 (martes, hace 7 días) · Legs [tpl-legs] → ex-sentadilla: 80x8, 82.5x6'));
+    assert.ok(!txt.includes('85x5'), 'solo series hechas');
+    assert.ok(!txt.includes('Futuro'), 'nada posterior a la fecha de referencia');
+    assert.ok(txt.includes('food-huevos | Huevos'));
+    assert.ok(txt.includes('80.2 kg (2026-12-01)'));
+  });
+});

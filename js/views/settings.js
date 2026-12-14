@@ -4,10 +4,11 @@ import { getSettings, saveSettings, loadAll } from '../data.js';
 import { go } from '../router.js';
 import { esc, fmtKg, fmtSize, formatDate, uid } from '../util.js';
 import { MUSCLES } from '../defaults.js';
-import { icons, actionSheet, confirmDialog, toast } from '../ui.js';
+import { icons, actionSheet, confirmDialog, toast, openSheet } from '../ui.js';
 import { exercisePicker, exerciseEditSheet } from './shared.js';
 import { exportBackupFlow, exportCSVFlow, importFlow, snapshotsFlow } from './backup-ui.js';
 import { APP_VERSION } from '../version.js';
+import { getAIConfig, setAIConfig, listModels, DEFAULT_MODEL, AIError } from '../ai.js';
 
 const REST_OPTIONS = [45, 60, 75, 90, 105, 120, 150, 180, 240];
 const INC_OPTIONS = [0.5, 1, 1.25, 2, 2.5, 5];
@@ -15,12 +16,117 @@ const secLabel = (s) => (s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padSta
 
 const backNav = (href, label) => `<div class="nav"><a class="nav-back" href="${href}">${icons.back} ${esc(label)}</a></div>`;
 
+// ---------- IA (opcional) ----------
+function aiKeySheet() {
+  const cfg = getAIConfig();
+  return new Promise((resolve) => {
+    let changed = false;
+    openSheet({
+      title: 'Clave de Gemini',
+      doneText: 'Guardar',
+      body: `
+        <div class="group">
+          <label class="row"><input class="row-input left" data-f="key" type="text" value="${esc(cfg.key)}" placeholder="Pegá la clave acá" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        </div>
+        <div class="capture-bar"><button class="chip" data-test>Probar la clave</button><span class="sub" data-status></span></div>
+        <div class="group-title">Cómo conseguirla (gratis)</div>
+        <ol class="steps">
+          <li>En Safari, entrá a <b>aistudio.google.com</b> con tu cuenta de Google.</li>
+          <li>Tocá <b>Get API key</b> → <b>Create API key</b>.</li>
+          <li>Copiala y pegala acá arriba.</li>
+        </ol>
+        <p class="hint">El plan gratuito tiene un límite de usos por minuto y por día: para registrar tus entrenamientos y comidas alcanza de sobra. Google puede usar lo que se manda en el plan gratuito para mejorar sus productos.</p>
+        ${cfg.key ? '<button class="btn destructive-text full" data-clear>Borrar la clave</button>' : ''}`,
+      onMount(el, close) {
+        const status = el.querySelector('[data-status]');
+        el.addEventListener('click', async (e) => {
+          if (e.target.closest('[data-test]')) {
+            const key = el.querySelector('[data-f=key]').value.trim();
+            if (!key) { status.textContent = 'Pegá una clave primero'; return; }
+            status.textContent = 'Probando…';
+            try {
+              const models = await listModels(key);
+              status.innerHTML = `<span class="green">Funciona</span> · ${models.length} modelos disponibles`;
+            } catch (err) {
+              status.textContent = err instanceof AIError ? err.message : 'No se pudo probar';
+            }
+          }
+          if (e.target.closest('[data-clear]')) {
+            const ok = await confirmDialog({ title: '¿Borrar la clave?', message: 'La app sigue funcionando igual; lo que escribas queda como pendiente.', confirmText: 'Borrar', destructive: true });
+            if (!ok) return;
+            setAIConfig({ key: '' });
+            changed = true;
+            toast('Clave borrada');
+            close();
+          }
+        });
+      },
+      onDone(el) {
+        const key = el.querySelector('[data-f=key]').value.trim();
+        if (key && !/^[\w-]{20,}$/.test(key)) { toast('Eso no parece una clave de Gemini'); return false; }
+        setAIConfig({ key });
+        changed = true;
+        toast(key ? 'Clave guardada en este teléfono' : 'Clave borrada');
+      },
+      onClose: () => resolve(changed),
+    });
+  });
+}
+
+function aiModelSheet() {
+  const cfg = getAIConfig();
+  return new Promise((resolve) => {
+    let changed = false;
+    let models = [];
+    const listHTML = () => (models.length
+      ? `<div class="group">${models.map((m) => `<button class="row link" data-model="${esc(m.id)}"><span class="row-label">${esc(m.id)}</span>${m.id === cfg.model ? icons.check : ''}</button>`).join('')}</div>`
+      : '');
+    openSheet({
+      title: 'Modelo de Gemini',
+      doneText: 'Guardar',
+      body: `
+        <div class="group">
+          <label class="row"><input class="row-input left" data-f="model" type="text" value="${esc(cfg.model)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        </div>
+        <p class="hint">Recomendado: <b>${DEFAULT_MODEL}</b> (rápido y con plan gratuito). Los modelos "flash" alcanzan para esto.</p>
+        <div data-list>${cfg.key ? '<p class="hint">Buscando modelos disponibles…</p>' : '<p class="hint">Con la clave configurada se listan los modelos disponibles.</p>'}</div>`,
+      async onMount(el) {
+        const box = el.querySelector('[data-list]');
+        el.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-model]');
+          if (!b) return;
+          el.querySelector('[data-f=model]').value = b.dataset.model;
+          cfg.model = b.dataset.model;
+          box.innerHTML = '<div class="group-title">Disponibles</div>' + listHTML();
+        });
+        if (!cfg.key) return;
+        try {
+          models = await listModels(cfg.key);
+          box.innerHTML = models.length ? '<div class="group-title">Disponibles</div>' + listHTML() : '<p class="hint">No se encontraron modelos.</p>';
+        } catch (err) {
+          box.innerHTML = `<p class="hint">${esc(err instanceof AIError ? err.message : 'No se pudieron listar los modelos.')}</p>`;
+        }
+      },
+      onDone(el) {
+        const model = el.querySelector('[data-f=model]').value.trim();
+        if (!/^[\w.-]+$/.test(model)) { toast('Nombre de modelo inválido'); return false; }
+        setAIConfig({ model });
+        changed = true;
+        toast('Modelo guardado');
+      },
+      onClose: () => resolve(changed),
+    });
+  });
+}
+
 // ---------- principal ----------
 export const main = {
   async render(el) {
     const [settings, all, lastBackupAt, storage, snaps] = await Promise.all([
       getSettings(), loadAll(), db.getMeta('lastBackupAt'), db.storageInfo(), db.listSnapshots().catch(() => []),
     ]);
+    const ai = getAIConfig();
+    const pending = all.inputs.filter((x) => x.status === 'pending').length;
     el.innerHTML = `
       <div class="page">
         ${backNav('#/', 'Inicio')}
@@ -36,6 +142,14 @@ export const main = {
           <a class="row link" href="#/ajustes/ejercicios"><span class="row-label">Ejercicios</span><span class="row-value">${all.exercises.filter((e) => !e.archived).length}</span>${icons.chevron}</a>
         </div>
         <p class="hint">Cada ejercicio puede tener su propio descanso y salto de peso (en Ejercicios).</p>
+
+        <div class="group-title">Registro con IA (opcional)</div>
+        <div class="group">
+          <button class="row link" data-action="ai-key"><span class="row-label">Clave de Gemini</span><span class="row-value">${ai.key ? '••••' + esc(ai.key.slice(-4)) : 'No configurada'}</span>${icons.chevron}</button>
+          <button class="row link" data-action="ai-model"><span class="row-label">Modelo</span><span class="row-value">${esc(ai.model)}</span>${icons.chevron}</button>
+          <a class="row link" href="#/textos"><span class="row-label">Textos registrados</span><span class="row-value">${pending ? `${pending} ${pending === 1 ? 'pendiente' : 'pendientes'}` : all.inputs.length}</span>${icons.chevron}</a>
+        </div>
+        <p class="hint">Todo funciona sin esto. Con una clave gratis de Gemini podés contar lo que hiciste con tus palabras y la app lo interpreta; siempre te muestra el resultado para confirmar. El texto y tus datos de referencia (ejercicios, últimos entrenamientos, frecuentes) se mandan a Google. La clave queda solo en este teléfono y no va en los backups.</p>
 
         <div class="group-title">Backup</div>
         <div class="group">
@@ -72,6 +186,8 @@ export const main = {
         case 'csv': return exportCSVFlow();
         case 'import': return rerender(await importFlow());
         case 'snapshots': return rerender(await snapshotsFlow());
+        case 'ai-key': return rerender(await aiKeySheet());
+        case 'ai-model': return rerender(await aiModelSheet());
         case 'persist': {
           const r = await db.requestPersist();
           toast(r ? 'Almacenamiento persistente activado' : 'iOS no lo concedió todavía (instalá la app desde https)');
