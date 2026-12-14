@@ -1,10 +1,10 @@
 // Comidas: totales del día, frecuentes en un toque, lista editable y administración de frecuentes.
 import * as db from '../db.js';
-import { loadAll, getSettings, saveSettings, saveMeal, addFoodMeal } from '../data.js';
+import { loadAll, getSettings, saveSettings, saveMeal, addFoodMeal, saveLearnedFood } from '../data.js';
 import { go } from '../router.js';
 import { esc, today, addDays, dayLabel, formatDate, longDate, fmtNum, parseNum, isValidDateKey, timeHM, uid } from '../util.js';
 import { MEAL_SLOTS } from '../defaults.js';
-import { sumMacros, scaleFood, normalizeMacros, slotForTime, sortFoods } from '../nutrition.js';
+import { sumMacros, scaleFood, normalizeMacros, slotForTime, sortFoods, rankFoods, learnedFoods } from '../nutrition.js';
 import { icons, openSheet, actionSheet, confirmDialog, toast, selectOnFocus } from '../ui.js';
 import { openCapture } from './ai.js';
 
@@ -58,10 +58,10 @@ function totalsCard(t, settings, hasMeals) {
 
 function foodTile(f) {
   return `
-    <button class="food-tile" data-action="quick" data-id="${f.id}">
+    <button class="food-tile${f.learned ? ' learned' : ''}" data-action="quick" data-id="${esc(f.id)}">
       <span class="food-name">${esc(f.name)}</span>
       <span class="food-meta">${f.kcal != null ? n0(f.kcal) + ' kcal' : ''}${f.protein != null ? ` · ${n1(f.protein)} g P` : ''}</span>
-      <span class="food-portion">${esc(f.portion || '')}</span>
+      <span class="food-portion">${f.learned ? `<span class="food-tag">sugerida</span> ` : ''}${esc(f.portion || '')}</span>
     </button>`;
 }
 
@@ -95,10 +95,13 @@ export const main = {
     const [all, settings] = await Promise.all([loadAll(), getSettings()]);
     const dayMeals = all.meals.filter((m) => m.date === date);
     const t = sumMacros(dayMeals);
+    // Frecuentes guardadas + sugeridas (comidas que repetiste), por uso más reciente según lo que comés de verdad.
+    const learned = learnedFoods({ meals: all.meals, foods: all.foods, today: today(), hidden: settings.hiddenLearned || [] });
+    const candidates = sortFoods([...rankFoods(all.foods, all.meals), ...learned]);
     // El orden se fija al entrar a la pantalla: así las fichas no se mueven bajo el dedo al sumar varias seguidas.
-    if (!el._foodOrder) el._foodOrder = sortFoods(all.foods).map((f) => f.id);
+    if (!el._foodOrder) el._foodOrder = candidates.map((f) => f.id);
     const pos = (f) => { const i = el._foodOrder.indexOf(f.id); return i < 0 ? 1e6 : i; };
-    const foods = sortFoods(all.foods).sort((a, b) => pos(a) - pos(b));
+    const foods = candidates.sort((a, b) => pos(a) - pos(b));
     const isToday = date === today();
     const href = (d) => (d === today() ? '#/comidas' : `#/comidas/${d}`);
 
@@ -133,7 +136,7 @@ export const main = {
         </div>
         ${foods.length > 8 ? `<button class="link-btn center" data-action="more-foods">Ver todas las frecuentes (${foods.length})</button>` : ''}
         <button class="link-btn center" data-action="ai">${icons.sparkle} Describir con palabras</button>
-        <p class="hint">Un toque en una frecuente la suma ${isToday ? 'ahora' : 'a este día'}. Tocá una comida para cambiar la cantidad o los valores.</p>
+        <p class="hint">Un toque en una frecuente la suma ${isToday ? 'ahora' : 'a este día'}. Las <b>sugeridas</b> son comidas que repetiste: al usarlas quedan como frecuentes. Tocá una comida registrada para cambiar la cantidad o los valores.</p>
 
         ${dayMeals.length
           ? `<div class="section-title">Registradas</div>${mealRows(dayMeals)}`
@@ -150,16 +153,26 @@ export const main = {
       if (!b || b.dataset.action === 'pick') return;
       switch (b.dataset.action) {
         case 'quick': {
-          const food = all.foods.find((f) => f.id === b.dataset.id);
-          if (!food) return;
+          let food = all.foods.find((f) => f.id === b.dataset.id);
+          const sugg = !food && learned.find((f) => f.id === b.dataset.id);
+          if (!food && !sugg) return;
           b.classList.add('pulse');
+          let created = null;
+          if (sugg) {
+            // Una sugerida se guarda como frecuente al usarla (y toma su lugar en la grilla).
+            food = created = await saveLearnedFood(sugg, all.foods.length);
+            el._foodOrder = el._foodOrder.map((id) => (id === sugg.id ? food.id : id));
+          }
           const meal = await addFoodMeal(food, { date });
           rerender();
-          toast(`${food.name}: +${n0(meal.kcal ?? 0)} kcal`, {
+          toast(`${food.name}: +${n0(meal.kcal ?? 0)} kcal${created ? ' · guardada en frecuentes' : ''}`, {
             actionText: 'Deshacer',
             onAction: async () => {
               await db.del('meals', meal.id);
-              await db.put('foods', food); // vuelve a como estaba (usos y última vez)
+              if (created) {
+                await db.del('foods', created.id);
+                el._foodOrder = el._foodOrder.map((id) => (id === created.id ? sugg.id : id));
+              } else await db.put('foods', food); // vuelve a como estaba (usos y última vez)
               rerender();
             },
           });
@@ -167,7 +180,9 @@ export const main = {
         }
         case 'more-foods': {
           const id = await actionSheet({ title: 'Agregar frecuente', actions: foods.map((f) => ({ text: f.name, value: f.id })) });
-          const food = id && all.foods.find((f) => f.id === id);
+          let food = id && all.foods.find((f) => f.id === id);
+          const sugg = id && !food && learned.find((f) => f.id === id);
+          if (sugg) food = await saveLearnedFood(sugg, all.foods.length);
           if (food) { await addFoodMeal(food, { date }); toast(`Agregado: ${food.name}`); rerender(); }
           return;
         }
@@ -428,29 +443,61 @@ function foodSheet(food = null, count = 0) {
 
 export const foodsView = {
   async render(el) {
-    const all = await loadAll();
+    const [all, settings] = await Promise.all([loadAll(), getSettings()]);
     const list = [...all.foods].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    const hidden = settings.hiddenLearned || [];
+    const learned = learnedFoods({ meals: all.meals, foods: all.foods, today: today(), hidden }).sort((a, b) => b.times - a.times);
     el.innerHTML = `
       <div class="page">
         <div class="nav"><a class="nav-back" href="#/comidas">${icons.back} Comidas</a></div>
         <header class="page-head tight"><h1 class="large-title">Frecuentes</h1></header>
         <button class="btn full tinted" data-action="new">${icons.plus} Nueva frecuente</button>
-        ${list.length ? `<div class="group">${list.map((f) => `
+        ${learned.length ? `
+          <div class="group-title">Sugeridas: las repetiste</div>
+          <div class="group">${learned.map((f) => `
+            <div class="row">
+              <div class="row-main"><div class="row-label">${esc(f.name)}</div>
+                <div class="sub nowrap">${f.times} días · ${esc(macroLine(f))}</div></div>
+              <button class="link-btn small" data-action="keep" data-id="${esc(f.id)}">Guardar</button>
+              <button class="link-btn small muted" data-action="hide" data-id="${esc(f.id)}">Ocultar</button>
+            </div>`).join('')}</div>
+          <p class="hint">Aparecen solas cuando cargás lo mismo en 2 días distintos (en los últimos 2 meses). También las ves en Comidas para sumarlas en un toque.</p>` : ''}
+        ${list.length ? `<div class="group-title">Guardadas</div><div class="group">${list.map((f) => `
           <button class="row link" data-action="edit" data-id="${f.id}">
             <div class="row-main"><div class="row-label">${esc(f.name)}</div>
               ${f.portion ? `<div class="sub">${esc(f.portion)}</div>` : ''}
               <div class="sub nowrap">${esc(macroLine(f))}</div></div>
             <span class="row-value">${f.kcal != null ? n0(f.kcal) + ' kcal' : ''}</span>${icons.chevron}
           </button>`).join('')}</div>` : '<p class="hint center">No tenés frecuentes. Creá las comidas que repetís seguido para cargarlas en un toque.</p>'}
-        <p class="hint">En Comidas aparecen primero las que usaste hace menos. También podés guardar como frecuente cualquier comida al cargarla.</p>
+        <p class="hint">En Comidas aparecen primero las que comiste hace menos (también si las cargaste con palabras). Podés guardar como frecuente cualquier comida al cargarla.</p>
+        ${hidden.length ? `<button class="link-btn center" data-action="unhide">Volver a mostrar las sugeridas ocultas (${hidden.length})</button>` : ''}
       </div>`;
     el.onclick = async (e) => {
       const b = e.target.closest('[data-action]');
       if (!b) return;
-      if (b.dataset.action === 'new' && (await foodSheet(null, all.foods.length))) foodsView.render(el);
-      if (b.dataset.action === 'edit') {
-        const f = all.foods.find((x) => x.id === b.dataset.id);
-        if (f && (await foodSheet(f))) foodsView.render(el);
+      const rerender = () => foodsView.render(el);
+      switch (b.dataset.action) {
+        case 'new': if (await foodSheet(null, all.foods.length)) rerender(); return;
+        case 'edit': {
+          const f = all.foods.find((x) => x.id === b.dataset.id);
+          if (f && (await foodSheet(f))) rerender();
+          return;
+        }
+        case 'keep': {
+          const l = learned.find((x) => x.id === b.dataset.id);
+          if (!l) return;
+          const f = await saveLearnedFood(l, all.foods.length);
+          toast(`${f.name} guardada en frecuentes`);
+          return rerender();
+        }
+        case 'hide': {
+          const l = learned.find((x) => x.id === b.dataset.id);
+          if (!l) return;
+          await saveSettings({ hiddenLearned: [...hidden, l.key] });
+          toast(`${l.name}: no se sugiere más`, { actionText: 'Deshacer', onAction: async () => { await saveSettings({ hiddenLearned: hidden }); rerender(); } });
+          return rerender();
+        }
+        case 'unhide': await saveSettings({ hiddenLearned: [] }); return rerender();
       }
     };
   },

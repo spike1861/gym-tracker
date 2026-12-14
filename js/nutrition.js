@@ -150,6 +150,67 @@ export function estimateMaintenance({ meals, bodyweight, from, to }) {
 }
 
 /** Frecuentes ordenadas: más usadas recientemente primero, después por orden manual. */
+/** Nombre normalizado para comparar comidas (sin tildes, mayúsculas ni signos). */
+export function normName(s) {
+  return String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
+}
+
+const mealMoment = (m) => {
+  const d = new Date(`${m.date}T${m.time || '12:00'}:00`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
+/**
+ * Frecuentes con su "última vez" real: la más nueva entre el último toque y la última comida registrada
+ * de esa frecuente (por id o por el mismo nombre, por ejemplo cargada con palabras).
+ */
+export function rankFoods(foods, meals) {
+  const last = new Map();
+  const byName = new Map(foods.map((f) => [normName(f.name), f.id]));
+  for (const m of meals) {
+    const id = m.foodId || byName.get(normName(m.name));
+    if (!id) continue;
+    const t = mealMoment(m);
+    if (t && (!last.has(id) || t > last.get(id))) last.set(id, t);
+  }
+  return foods.map((f) => {
+    const t = last.get(f.id);
+    return t && (!f.lastUsedAt || t > f.lastUsedAt) ? { ...f, lastUsedAt: t } : f;
+  });
+}
+
+/**
+ * Comidas que repetiste (en al menos `minDays` días distintos de los últimos `days`) y que no son frecuentes.
+ * Toman los valores de la última vez. Se muestran como sugeridas; al usarlas se guardan como frecuentes.
+ */
+export function learnedFoods({ meals, foods, today, days = 60, minDays = 2, hidden = [] }) {
+  const from = addDays(today, -days);
+  const known = new Set(foods.flatMap((f) => [f.name, ...(f.aliases || [])]).map(normName));
+  const hide = new Set(hidden);
+  const groups = new Map();
+  for (const m of meals) {
+    if (m.foodId || m.date < from || m.date > today || m.kcal == null) continue;
+    const key = normName(m.name);
+    if (!key || known.has(key) || hide.has(key)) continue;
+    const g = groups.get(key) || { key, dates: new Set(), last: null };
+    g.dates.add(m.date);
+    if (!g.last || mealMoment(m) > mealMoment(g.last)) g.last = m;
+    groups.set(key, g);
+  }
+  return [...groups.values()]
+    .filter((g) => g.dates.size >= minDays)
+    .map(({ key, dates, last }) => ({
+      id: 'learn:' + key,
+      key,
+      learned: true,
+      name: last.name.charAt(0).toUpperCase() + last.name.slice(1),
+      portion: String(last.note || '').slice(0, 60),
+      kcal: last.kcal, protein: last.protein, fat: last.fat, carbs: last.carbs,
+      times: dates.size,
+      lastUsedAt: mealMoment(last),
+    }));
+}
+
 export function sortFoods(foods) {
   return [...foods].sort((a, b) => {
     const ua = a.lastUsedAt || '', ub = b.lastUsedAt || '';

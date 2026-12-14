@@ -290,3 +290,14 @@ describe('IA: modelo', () => {
     assert.ok(calls.some((u) => /gemini-3\.5-flash:generateContent/.test(u)));
   });
 });
+
+test('contexto: comidas recientes para repetir valores', () => {
+  const txt = buildContext({ exercises, templates, sessions: [], sets: [], foods, bodyweight: [], refDate: '2026-12-08',
+    meals: [
+      { date: '2026-12-07', time: '13:00', slot: 'almuerzo', name: 'Milanesa con puré', kcal: 780, protein: 42, fat: 35, carbs: 70 },
+      { date: '2026-11-01', time: '13:00', slot: 'almuerzo', name: 'Muy vieja', kcal: 1, protein: 1, fat: 1, carbs: 1 },
+    ] });
+  assert.ok(txt.includes('2026-12-07 (lunes) | almuerzo | Milanesa con puré | 780 kcal, P 42 g'));
+  assert.ok(!txt.includes('Muy vieja'));
+});
+

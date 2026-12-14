@@ -119,6 +119,15 @@ export async function saveMeal(m) {
   });
 }
 
+/** Guarda como frecuente una comida sugerida (repetida). Devuelve la frecuente creada. */
+export async function saveLearnedFood(l, order = 0) {
+  return db.put('foods', {
+    id: 'food-' + uid(), name: l.name, portion: l.portion || '1 porción',
+    kcal: l.kcal ?? null, protein: l.protein ?? null, fat: l.fat ?? null, carbs: l.carbs ?? null,
+    order, uses: l.times || 0, lastUsedAt: null, aliases: [],
+  });
+}
+
 /** Registra una comida frecuente en un toque y la marca como usada. */
 export async function addFoodMeal(food, { date = today(), qty = 1, time = timeHM() } = {}) {
   const meal = await saveMeal({ date, time, name: food.name, qty, foodId: food.id, ...scaleFood(food, qty) });

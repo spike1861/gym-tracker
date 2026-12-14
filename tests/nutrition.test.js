@@ -2,6 +2,7 @@ import { describe, test, assert } from './runner.js';
 import {
   kcalFromMacros, normalizeMacros, scaleFood, slotForTime, sumMacros, dailyNutrition,
   trendAt, weeklyEnergy, estimateMaintenance, linearFit, sortFoods, nutritionSeries, KCAL_PER_KG,
+  learnedFoods, rankFoods,
 } from '../js/nutrition.js';
 import { addDays } from '../js/util.js';
 
@@ -126,5 +127,40 @@ describe('nutrición: mantenimiento estimado', () => {
     const to3 = addDays(start, 20);
     const m = estimateMaintenance({ meals, bodyweight, from: start, to: to3 });
     assert.equal(m.confidence, 'low');
+  });
+});
+
+describe('Frecuentes que aprenden de lo que comés', () => {
+  const foods = [{ id: 'food-huevos', name: 'Huevos revueltos', kcal: 200, lastUsedAt: '2026-11-01T10:00:00.000Z', aliases: [] },
+    { id: 'food-yogur', name: 'Yogur', kcal: 150, lastUsedAt: null, aliases: ['yoghurt'] }];
+  const meal = (date, name, extra = {}) => ({ date, time: '13:00', name, kcal: 500, protein: 30, fat: 20, carbs: 50, foodId: null, note: '', ...extra });
+  test('sugiere lo que repetiste en 2 días distintos, con los valores de la última vez', () => {
+    const meals = [
+      meal('2026-12-01', 'Milanesa con puré', { kcal: 700 }),
+      meal('2026-12-08', 'milanesa con pure', { kcal: 780, note: '1 milanesa grande' }),
+      meal('2026-12-08', 'Pizza'),
+      meal('2026-12-05', 'Yoghurt'), meal('2026-12-06', 'yoghurt'), // ya es frecuente (alias)
+      meal('2026-09-01', 'Guiso'), meal('2026-09-02', 'Guiso'), // fuera de los 60 días
+    ];
+    const l = learnedFoods({ meals, foods, today: '2026-12-10' });
+    assert.equal(l.length, 1);
+    assert.equal(l[0].name, 'Milanesa con pure');
+    assert.equal(l[0].kcal, 780);
+    assert.equal(l[0].portion, '1 milanesa grande');
+    assert.equal(l[0].times, 2);
+    assert.ok(l[0].learned);
+  });
+  test('el mismo día dos veces no alcanza; las ocultas no aparecen', () => {
+    const meals = [meal('2026-12-08', 'Mate cocido'), meal('2026-12-08', 'Mate cocido'), meal('2026-12-01', 'Tostadas'), meal('2026-12-02', 'Tostadas')];
+    const l = learnedFoods({ meals, foods, today: '2026-12-10', hidden: ['tostadas'] });
+    assert.equal(l.length, 0);
+  });
+  test('la "última vez" de una frecuente sale también de las comidas cargadas con palabras', () => {
+    const r = rankFoods(foods, [meal('2026-12-09', 'yogur'), meal('2026-12-01', 'Otra', { foodId: 'food-huevos' })]);
+    const y = r.find((f) => f.id === 'food-yogur');
+    const h = r.find((f) => f.id === 'food-huevos');
+    assert.ok(y.lastUsedAt > '2026-12-08');
+    assert.ok(h.lastUsedAt > '2026-11-30');
+    assert.equal(sortFoods(r)[0].id, 'food-yogur');
   });
 });

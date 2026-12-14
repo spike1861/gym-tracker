@@ -66,8 +66,11 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
   - Si faltan las kcal y hay macros, se calculan 4/4/9 al guardar.
   - Borrar una frecuente no cambia las comidas ya registradas.
 - `foods` (comidas frecuentes) {id, name, portion, kcal, protein, fat, carbs (por porción), order, uses, lastUsedAt, aliases[]}
-  - Las de ejemplo tienen ids fijos (`food-huevos`). En Comidas se ordenan por uso reciente, pero el orden
-    queda fijo mientras estás en la pantalla (para que no se muevan bajo el dedo).
+  - Las de ejemplo tienen ids fijos (`food-huevos`). En Comidas se ordenan por uso reciente (`rankFoods`: último
+    toque o última comida con ese id o nombre), pero el orden queda fijo mientras estás en la pantalla.
+  - **Sugeridas** (`learnedFoods`): comidas sin frecuente cargadas en ≥2 días distintos en 60 días, con los valores
+    de la última vez. Aparecen en la grilla; al usarlas o tocar "Guardar" se crean como frecuente. "Ocultar" las
+    guarda en `settings.hiddenLearned` (nombres normalizados).
 - `inputs` (textos originales) {id, text, createdAt, status: 'pending'|'saved'|'manual'|'discarded', error,
   draft (borrador de la IA sin confirmar), savedRefs[{store,id}], model, rawResponse}. Las sesiones creadas desde un texto
   llevan `source:'ai'` e `inputId`; las comidas `source:'ai'` y `rawText`.
@@ -120,7 +123,7 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - Llamada REST `generateContent` con la clave en el header `x-goog-api-key` (nunca en la URL),
   `responseMimeType: application/json` + `responseSchema` (si el modelo no acepta el esquema, reintenta sin él).
 - Contexto que se manda: ejercicios (id, nombre, salto, alias), plantillas, últimos 15 entrenamientos con
-  series, frecuentes y último peso. **Fecha de referencia = cuando se escribió el texto** (un pendiente
+  series, frecuentes, comidas de los últimos 14 días (máx. 40) y último peso. **Fecha de referencia = cuando se escribió el texto** (un pendiente
   procesado días después entiende "ayer" bien).
 - Respuesta pedida: `{workouts, meals, bodyweights, questions}` (cada lista exige sus campos; cada comida exige
   slot, porción supuesta, kcal y macros). **Una comida por plato**, siempre estimada (el usuario no pesa nada).
