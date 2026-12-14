@@ -148,11 +148,31 @@ export const RESPONSE_SCHEMA = {
 };
 
 // ---------- llamada ----------
-function errorFromResponse(status, body) {
+/** Limpia lo pegado: espacios, saltos de línea y comillas alrededor. */
+export function cleanKey(s) {
+  return String(s || '').replace(/\s+/g, '').replace(/^["'“”]+|["'“”]+$/g, '');
+}
+
+/** Formato de clave de Google: el clásico "AIza…" o el nuevo "AQ.…" (letras, números, - _ y .). */
+export function looksLikeKey(s) {
+  return /^[\w.-]{20,}$/.test(s);
+}
+
+export function errorFromResponse(status, body) {
   const msg = body?.error?.message || '';
   const reason = JSON.stringify(body?.error?.details || '');
-  if (status === 400 && /API_KEY_INVALID|API key/i.test(msg + reason)) return new AIError('clave', 'La clave de Gemini no es válida. Revisala en Ajustes.');
-  if (status === 401 || status === 403) return new AIError('clave', 'Gemini rechazó la clave (sin permiso). Revisala en Ajustes.');
+  const all = msg + ' ' + reason;
+  if (status === 400 && /API_KEY_INVALID|API key/i.test(all)) return new AIError('clave', 'La clave de Gemini no es válida. Revisala en Ajustes.');
+  if (/SERVICE_DISABLED|has not been used in project|is disabled/i.test(all)) {
+    return new AIError('clave', 'Esa clave es de un proyecto de Google Cloud que no tiene activada la API de Gemini (Generative Language API). Creá la clave en aistudio.google.com o activá esa API en el proyecto.');
+  }
+  if (/ACCESS_TOKEN_TYPE_UNSUPPORTED/i.test(all)) {
+    return new AIError('clave', 'Google no acepta ese tipo de clave para Gemini. Creá una nueva en aistudio.google.com → Get API key.');
+  }
+  if (/API_KEY_SERVICE_BLOCKED|API_KEY_.*RESTRICT|referer|restricted/i.test(all)) {
+    return new AIError('clave', 'La clave tiene restricciones que no permiten usar Gemini desde esta app. Sacale las restricciones o creá otra en aistudio.google.com.');
+  }
+  if (status === 401 || status === 403) return new AIError('clave', `Gemini rechazó la clave (sin permiso)${msg ? ': ' + msg.slice(0, 100) : ''}. Revisala en Ajustes.`);
   if (status === 404) return new AIError('modelo', 'Ese modelo de Gemini no existe o no está disponible. Elegí otro en Ajustes.');
   if (status === 429) return new AIError('limite', 'Se alcanzó el límite gratuito de Gemini por ahora. Probá más tarde.');
   if (status >= 500) return new AIError('servicio', 'Gemini no está respondiendo bien en este momento.');

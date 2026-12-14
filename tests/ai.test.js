@@ -1,7 +1,7 @@
 import { describe, test, assert } from './runner.js';
 import {
   parseAIResponse, parseJSONLoose, extractText, callGemini, listModels, buildContext, buildUserMessage,
-  matchExercise, weekdayOf, norm, AIError,
+  matchExercise, weekdayOf, norm, AIError, cleanKey, looksLikeKey, errorFromResponse,
 } from '../js/ai.js';
 
 const exercises = [
@@ -199,3 +199,21 @@ describe('IA: contexto', () => {
     assert.ok(txt.includes('80.2 kg (2026-12-01)'));
   });
 });
+
+test('claves: formato nuevo AQ. y limpieza de lo pegado', () => {
+  assert.ok(looksLikeKey('AIzaSyD-abcdefghijklmnopqrstuvwxyz12345'));
+  assert.ok(looksLikeKey('AQ.Ab8RN6abcdefghijklmnopqrstuvwxyz_-123'));
+  assert.ok(!looksLikeKey('hola que tal'));
+  assert.ok(!looksLikeKey('corta'));
+  assert.equal(cleanKey('  "AQ.Ab8RN6abc\n def"  '), 'AQ.Ab8RN6abcdef');
+});
+
+test('errores de clave de Google Cloud con mensaje claro', () => {
+  const disabled = errorFromResponse(403, { error: { message: 'Generative Language API has not been used in project 123 before or it is disabled.', details: [{ reason: 'SERVICE_DISABLED' }] } });
+  assert.equal(disabled.code, 'clave');
+  assert.ok(/Generative Language API/.test(disabled.message));
+  const tokenType = errorFromResponse(401, { error: { message: 'Request had invalid authentication credentials.', details: [{ reason: 'ACCESS_TOKEN_TYPE_UNSUPPORTED' }] } });
+  assert.ok(/aistudio/.test(tokenType.message));
+  assert.equal(errorFromResponse(429, {}).code, 'limite');
+});
+

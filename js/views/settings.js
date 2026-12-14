@@ -8,7 +8,7 @@ import { icons, actionSheet, confirmDialog, toast, openSheet } from '../ui.js';
 import { exercisePicker, exerciseEditSheet } from './shared.js';
 import { exportBackupFlow, exportCSVFlow, importFlow, snapshotsFlow } from './backup-ui.js';
 import { APP_VERSION } from '../version.js';
-import { getAIConfig, setAIConfig, listModels, DEFAULT_MODEL, AIError } from '../ai.js';
+import { getAIConfig, setAIConfig, listModels, DEFAULT_MODEL, AIError, cleanKey, looksLikeKey } from '../ai.js';
 
 const REST_OPTIONS = [45, 60, 75, 90, 105, 120, 150, 180, 240];
 const INC_OPTIONS = [0.5, 1, 1.25, 2, 2.5, 5];
@@ -33,15 +33,16 @@ function aiKeySheet() {
         <ol class="steps">
           <li>En Safari, entrá a <b>aistudio.google.com</b> con tu cuenta de Google.</li>
           <li>Tocá <b>Get API key</b> → <b>Create API key</b>.</li>
-          <li>Copiala y pegala acá arriba.</li>
+          <li>Copiala y pegala acá arriba. Puede empezar con <b>AIza</b> o con <b>AQ.</b>; las dos sirven.</li>
         </ol>
+        <p class="hint">Si la sacaste de la consola de Google Cloud (no de AI Studio), ese proyecto tiene que tener activada la <b>Generative Language API</b>. Lo más simple es crearla en AI Studio.</p>
         <p class="hint">El plan gratuito tiene un límite de usos por minuto y por día: para registrar tus entrenamientos y comidas alcanza de sobra. Google puede usar lo que se manda en el plan gratuito para mejorar sus productos.</p>
         ${cfg.key ? '<button class="btn destructive-text full" data-clear>Borrar la clave</button>' : ''}`,
       onMount(el, close) {
         const status = el.querySelector('[data-status]');
         el.addEventListener('click', async (e) => {
           if (e.target.closest('[data-test]')) {
-            const key = el.querySelector('[data-f=key]').value.trim();
+            const key = cleanKey(el.querySelector('[data-f=key]').value);
             if (!key) { status.textContent = 'Pegá una clave primero'; return; }
             status.textContent = 'Probando…';
             try {
@@ -62,8 +63,8 @@ function aiKeySheet() {
         });
       },
       onDone(el) {
-        const key = el.querySelector('[data-f=key]').value.trim();
-        if (key && !/^[\w-]{20,}$/.test(key)) { toast('Eso no parece una clave de Gemini'); return false; }
+        const key = cleanKey(el.querySelector('[data-f=key]').value);
+        if (key && !looksLikeKey(key)) { toast('Eso no parece una clave de Gemini'); return false; }
         setAIConfig({ key });
         changed = true;
         toast(key ? 'Clave guardada en este teléfono' : 'Clave borrada');
