@@ -172,6 +172,12 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - Revisar siempre en tamaño iPhone (390×844) antes de entregar.
 - Íconos: `python3 tools/make_icons.py`.
 
+## Publicar
+- GitHub Pages desde `main` (raíz): https://spike1861.github.io/gym-tracker/ — repo `spike1861/gym-tracker`.
+- Cuenta **personal** `spike1861`, separada de la de la facultad. Este repo tiene `user.name`/`user.email`
+  locales con el mail noreply de GitHub; no usar la identidad de la facultad.
+- Para publicar: subir `VERSION` (sw.js) y `APP_VERSION`, commit y `git push`. Pages tarda ~1 minuto.
+
 ## Etapas
 1. Registro manual + guardado + backup ✅
 2. Gráficas ✅
