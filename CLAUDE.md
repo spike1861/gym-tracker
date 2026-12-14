@@ -69,7 +69,7 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
   - Las de ejemplo tienen ids fijos (`food-huevos`). En Comidas se ordenan por uso reciente, pero el orden
     queda fijo mientras estás en la pantalla (para que no se muevan bajo el dedo).
 - `inputs` (textos originales) {id, text, createdAt, status: 'pending'|'saved'|'manual'|'discarded', error,
-  draft (borrador de la IA sin confirmar), savedRefs[{store,id}], model}. Las sesiones creadas desde un texto
+  draft (borrador de la IA sin confirmar), savedRefs[{store,id}], model, rawResponse}. Las sesiones creadas desde un texto
   llevan `source:'ai'` e `inputId`; las comidas `source:'ai'` y `rawText`.
 - `meta` {key, value}: `settings` (incluye `proteinTarget`, `kcalTarget`, null = sin objetivo), `lastBackupAt`, `backupSnoozeUntil`.
 - Todos los registros llevan `createdAt` / `updatedAt` (ISO). `updatedAt` decide al combinar backups.
@@ -110,7 +110,8 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 
 ## Registro con IA (etapa 5) — opcional
 - Clave y modelo de Gemini en **localStorage** (`gym.ai`), solo en el teléfono, **nunca en backups**.
-  Modelo por defecto `gemini-2.5-flash`; Ajustes lista los disponibles para la clave (`models` de la API).
+  Modelo por defecto `gemini-flash-latest` (alias del último flash). Si el modelo da 404, `pickModel` elige uno
+  disponible (`models` de la API) y queda guardado. Claves `AIza…` y `AQ.…` sirven las dos.
 - Flujo: "Contalo con palabras" (Inicio, Entrenar, Comidas, Textos) → el texto se guarda **primero** en
   `inputs` como pendiente → si hay clave, `#/ia/:id` llama a Gemini → revisión editable → solo al tocar
   "Guardar" se crean sesiones/series/comidas/pesajes (y ejercicios nuevos). Sin clave, sin red o con error:
@@ -121,6 +122,10 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - Contexto que se manda: ejercicios (id, nombre, salto, alias), plantillas, últimos 15 entrenamientos con
   series, frecuentes y último peso. **Fecha de referencia = cuando se escribió el texto** (un pendiente
   procesado días después entiende "ayer" bien).
+- Respuesta pedida: `{workouts, meals, bodyweights, questions}` (cada lista exige sus campos; cada comida exige
+  slot, porción supuesta, kcal y macros). **Una comida por plato**, siempre estimada (el usuario no pesa nada).
+  El parser también acepta el formato viejo `{entries}`, sub-listas `items` y nombres de campo en español/inglés.
+  La respuesta cruda queda en `inputs.rawResponse` para diagnosticar.
 - `parseAIResponse` valida todo (fechas no futuras, series en rango, ejercicios por id/nombre/alias sin
   tildes, nuevos marcados, comidas con kcal 4/4/9 o frecuente × porciones, peso 20–400) y devuelve avisos.
 

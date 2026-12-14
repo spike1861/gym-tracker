@@ -7,7 +7,8 @@ import { MUSCLES, MEAL_SLOTS } from './defaults.js';
 import { normalizeMacros, scaleFood, slotForTime } from './nutrition.js';
 import { sessionKey } from './calc.js';
 
-export const DEFAULT_MODEL = 'gemini-2.5-flash';
+// Alias que Google mantiene apuntando al último "flash" (los modelos con número se retiran con el tiempo).
+export const DEFAULT_MODEL = 'gemini-flash-latest';
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 const CONFIG_KEY = 'gym.ai';
 
@@ -78,46 +79,56 @@ export function buildContext({ exercises, templates, sessions, sets, foods = [],
 }
 
 export const SYSTEM_PROMPT = `Sos el asistente de registro de una app de gimnasio personal (Argentina, kilos, español rioplatense).
-Convertís lo que el usuario escribe o dicta en registros estructurados. Respondés SOLO con JSON que cumpla el esquema.
+Convertís lo que el usuario escribe o dicta en registros. Respondés SOLO con un objeto JSON con esta forma exacta:
 
-Tipos de registro (campo "type"):
-- "workout": un entrenamiento. Campos: date, name, templateId (si corresponde a una plantilla), exercises[{exerciseId, name, muscle, sets[{weight, reps}]}], note.
-- "meal": una comida. Campos: date, time (HH:MM o null), slot (desayuno|almuerzo|merienda|cena|snack), name, foodId, qty, kcal, protein, fat, carbs.
-- "bodyweight": un pesaje. Campos: date, kg.
+{
+  "workouts": [ { "date": "YYYY-MM-DD", "name": "Piernas", "templateId": "tpl-legs" | null, "note": "" ,
+                  "exercises": [ { "exerciseId": "ex-sentadilla" | null, "name": "Sentadilla", "muscle": null, "sets": [ { "weight": 80, "reps": 8 } ] } ] } ],
+  "meals": [ { "date": "YYYY-MM-DD", "time": "HH:MM" | null, "slot": "desayuno|almuerzo|merienda|cena|snack",
+               "name": "Milanesa de carne con puré", "portion": "1 milanesa grande + 1 plato de puré (≈ 350 g)",
+               "foodId": null, "qty": null, "kcal": 780, "protein": 42, "fat": 35, "carbs": 70 } ],
+  "bodyweights": [ { "date": "YYYY-MM-DD", "kg": 79.8 } ],
+  "questions": [ "pregunta corta si algo fue ambiguo" ]
+}
 
-Reglas:
-1. Fechas en formato YYYY-MM-DD, relativas a la FECHA DE REFERENCIA. "hoy" = esa fecha, "ayer" = un día antes, "el martes" = el martes más reciente anterior o igual. Nunca una fecha futura.
-2. Usá el exerciseId de la lista cuando el ejercicio coincide (por nombre, alias o sinónimo obvio: "banca" = press de banca). Si no está en la lista, exerciseId = null, name = nombre claro en español y muscle = uno de: ${Object.keys(MUSCLES).join(', ')}.
-3. "lo de siempre", "igual que el martes", "la rutina de piernas": copiá ejercicios, series, pesos y reps del entrenamiento de referencia en ÚLTIMOS ENTRENAMIENTOS. "más peso" o "subí" sin número = sumar el salto de peso del ejercicio a cada serie; "menos peso" = restarlo. Si dice el peso pero no las series, usá la cantidad de series y reps de la última vez de ese ejercicio.
-4. En ejercicios de peso corporal, weight es el lastre (0 si no hay).
-5. Comidas: si coincide con una frecuente, usá su foodId, qty = porciones y los valores de la frecuente × qty. Si no, estimá valores realistas para porciones típicas en Argentina (totales, no por 100 g).
-6. Registrá solo lo que el usuario dijo. No inventes entrenamientos, comidas ni pesajes.
-7. Si algo es ambiguo, hacé tu mejor interpretación y agregá una pregunta corta en "questions" (en español).
-8. Si el texto no tiene nada para registrar, devolvé entries vacío y explicá en "questions".`;
+Reglas generales:
+1. Fechas YYYY-MM-DD relativas a la FECHA DE REFERENCIA: "hoy" = esa fecha, "ayer" = un día antes, "el martes" = el martes más reciente anterior o igual. Nunca una fecha futura.
+2. No agregues entrenamientos, comidas ni pesajes que el usuario no mencionó. Las listas que no correspondan van vacías ([]).
+3. Si algo es ambiguo, elegí la interpretación más probable y agregá una pregunta corta en "questions".
+
+Entrenamientos:
+4. Usá el exerciseId de la lista cuando coincide (por nombre, alias o sinónimo obvio: "banca" = press de banca). Si no está, exerciseId = null, name = nombre claro en español y muscle = uno de: ${Object.keys(MUSCLES).join(', ')}.
+5. "lo de siempre", "igual que el martes", "la rutina de piernas": copiá ejercicios, series, pesos y reps del entrenamiento de referencia en ÚLTIMOS ENTRENAMIENTOS. "más peso" o "subí" sin número = sumar el salto de peso del ejercicio a cada serie; "menos peso" = restarlo. Si dice el peso pero no las series, usá series y reps de la última vez de ese ejercicio.
+6. En ejercicios de peso corporal, weight es el lastre (0 si no hay).
+
+Comidas (MUY IMPORTANTE):
+7. Un elemento de "meals" por cada plato o alimento que mencione (ej: "milanesa con puré y una manzana" = 2 elementos: la milanesa con puré y la manzana). Cada uno con su "slot".
+8. El slot sale de lo que dice ("desayuné", "almorcé", "merendé", "cené", "a la tarde", "de postre" = el de esa comida, "picoteé" = snack) o de la hora. Si cuenta todo el día, repartí cada cosa en su momento.
+9. SIEMPRE estimá kcal, protein, fat y carbs (en gramos) de cada elemento. El usuario no pesa la comida: asumí porciones típicas de Argentina para un adulto que entrena y escribí en "portion" qué porción supusiste. Nunca dejes esos valores en null ni en 0 salvo que de verdad sean ~0 (agua, café solo, mate sin azúcar ≈ 0-5 kcal). Los valores son del total de esa porción, no por 100 g. Que kcal ≈ 4·protein + 4·carbs + 9·fat.
+10. Si dice cantidades ("2 huevos", "200 g de pollo", "un plato grande"), usalas para la estimación.
+11. Si coincide con una COMIDA FRECUENTE, usá su foodId, qty = porciones y sus valores × qty.`;
 
 export function buildUserMessage(text, refDate, refTime) {
   return `FECHA DE REFERENCIA: ${refDate} (${weekdayOf(refDate)}), hora ${refTime || '?'}.\n\nTEXTO DEL USUARIO:\n"""\n${text}\n"""`;
 }
 
-// Esquema de respuesta (subconjunto OpenAPI que acepta Gemini).
+// Esquema de respuesta (subconjunto OpenAPI que acepta Gemini). Una lista por tipo, así cada una exige sus campos.
 const NUM = { type: 'NUMBER', nullable: true };
 const STR = { type: 'STRING', nullable: true };
 export const RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
-    entries: {
+    workouts: {
       type: 'ARRAY',
       items: {
         type: 'OBJECT',
         properties: {
-          type: { type: 'STRING', enum: ['workout', 'meal', 'bodyweight'] },
           date: { type: 'STRING' },
-          name: STR,
+          name: { type: 'STRING' },
           templateId: STR,
           note: STR,
           exercises: {
             type: 'ARRAY',
-            nullable: true,
             items: {
               type: 'OBJECT',
               properties: {
@@ -129,22 +140,37 @@ export const RESPONSE_SCHEMA = {
               required: ['name', 'sets'],
             },
           },
+        },
+        required: ['date', 'name', 'exercises'],
+      },
+    },
+    meals: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          date: { type: 'STRING' },
           time: STR,
-          slot: STR,
+          slot: { type: 'STRING', enum: Object.keys(MEAL_SLOTS) },
+          name: { type: 'STRING' },
+          portion: { type: 'STRING' },
           foodId: STR,
           qty: NUM,
-          kcal: NUM,
-          protein: NUM,
-          fat: NUM,
-          carbs: NUM,
-          kg: NUM,
+          kcal: { type: 'NUMBER' },
+          protein: { type: 'NUMBER' },
+          fat: { type: 'NUMBER' },
+          carbs: { type: 'NUMBER' },
         },
-        required: ['type', 'date'],
+        required: ['date', 'slot', 'name', 'portion', 'kcal', 'protein', 'fat', 'carbs'],
       },
+    },
+    bodyweights: {
+      type: 'ARRAY',
+      items: { type: 'OBJECT', properties: { date: { type: 'STRING' }, kg: { type: 'NUMBER' } }, required: ['date', 'kg'] },
     },
     questions: { type: 'ARRAY', items: { type: 'STRING' } },
   },
-  required: ['entries'],
+  required: ['workouts', 'meals', 'bodyweights', 'questions'],
 };
 
 // ---------- llamada ----------
@@ -198,7 +224,7 @@ export function extractText(json) {
  * Llama a Gemini y devuelve el texto (JSON) de la respuesta. Lanza AIError con un mensaje para el usuario.
  * fetchImpl se puede reemplazar en tests.
  */
-export async function callGemini({ key, model, system, user, schema = RESPONSE_SCHEMA, timeoutMs = 45000, fetchImpl = globalThis.fetch }) {
+export async function callGemini({ key, model, system, user, schema = RESPONSE_SCHEMA, timeoutMs = 60000, fetchImpl = globalThis.fetch }) {
   if (!key) throw new AIError('sin-clave', 'No hay clave de Gemini configurada.');
   if (globalThis.navigator && navigator.onLine === false) throw new AIError('sin-red', 'No hay conexión a internet.');
   const body = (withSchema) => ({
@@ -226,7 +252,7 @@ export async function callGemini({ key, model, system, user, schema = RESPONSE_S
     const json = await res.json().catch(() => null);
     if (!res.ok) {
       // Algunos modelos no aceptan el esquema: se reintenta una vez sin él (la validación propia igual corre).
-      if (withSchema && res.status === 400 && /schema/i.test(json?.error?.message || '')) return attempt(false);
+      if (withSchema && res.status === 400 && !/API_KEY|API key/i.test(JSON.stringify(json?.error || ''))) return attempt(false);
       throw errorFromResponse(res.status, json);
     }
     return extractText(json);
@@ -249,6 +275,23 @@ export async function listModels(key, fetchImpl = globalThis.fetch) {
     .map((m) => ({ id: String(m.name || '').replace(/^models\//, ''), label: m.displayName || m.name }))
     .filter((m) => /gemini/i.test(m.id) && !/(embed|tts|image|audio|live|vision)/i.test(m.id))
     .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/**
+ * El mejor modelo para esto entre los disponibles: el alias "gemini-flash-latest" si está;
+ * si no, el "flash" (no lite) estable de versión más alta. null si no hay ninguno.
+ */
+export function pickModel(models) {
+  const ids = models.map((m) => (typeof m === 'string' ? m : m.id)).filter((id) => /^gemini-/.test(id));
+  if (ids.includes('gemini-flash-latest')) return 'gemini-flash-latest';
+  const version = (id) => parseFloat((id.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0);
+  const rank = (id) => [
+    /flash/.test(id) && !/lite/.test(id) ? 2 : /flash/.test(id) ? 1 : 0,
+    /(preview|exp|latest|\d{2}-\d{2})/.test(id) ? 0 : 1,
+    version(id),
+  ];
+  const cmp = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i]; return a.localeCompare(b); };
+  return ids.sort(cmp)[0] || null;
 }
 
 // ---------- validación de la respuesta ----------
@@ -280,6 +323,49 @@ export function matchExercise(item, exercises) {
   return exercises.find((e) => norm(e.name) === q || (e.aliases || []).some((a) => norm(a) === q)) || null;
 }
 
+const pick = (o, keys) => { for (const k of keys) if (o?.[k] != null && o[k] !== '') return o[k]; return null; };
+const KCAL = ['kcal', 'calories', 'calorias', 'calorías', 'cal', 'energia', 'energía'];
+const PROT = ['protein', 'proteina', 'proteína', 'proteinas', 'proteínas', 'protein_g', 'proteins'];
+const FAT = ['fat', 'grasa', 'grasas', 'fat_g', 'fats', 'lipidos'];
+const CARBS = ['carbs', 'carbohidratos', 'hidratos', 'carbs_g', 'carbohydrates', 'hc'];
+
+/** Normaliza el momento de la comida, en español o inglés. */
+export function normSlot(v) {
+  const t = norm(v);
+  if (!t) return null;
+  if (MEAL_SLOTS[t]) return t;
+  if (/desayun|breakfast/.test(t)) return 'desayuno';
+  if (/almuer|lunch|mediodia/.test(t)) return 'almuerzo';
+  if (/merien|tarde|afternoon/.test(t)) return 'merienda';
+  if (/cena|dinner|noche/.test(t)) return 'cena';
+  if (/snack|colaci|picot|postre/.test(t)) return 'snack';
+  return null;
+}
+
+const TYPE_ALIASES = { workout: 'workout', entrenamiento: 'workout', training: 'workout', meal: 'meal', comida: 'meal', food: 'meal', bodyweight: 'bodyweight', peso: 'bodyweight', weight: 'bodyweight', pesaje: 'bodyweight' };
+
+/**
+ * Lleva cualquier forma razonable de respuesta a una lista de registros con `type`:
+ * {workouts, meals, bodyweights} (la pedida), {entries:[…]} (la anterior) o listas en español.
+ * Las comidas con sub-elementos (items/foods/alimentos) se abren en una por elemento.
+ */
+function flattenEntries(obj) {
+  const out = [];
+  const add = (type, list) => { if (Array.isArray(list)) for (const e of list) if (e && typeof e === 'object') out.push({ ...e, type }); };
+  if (Array.isArray(obj.entries)) for (const e of obj.entries) if (e && typeof e === 'object') out.push({ ...e, type: TYPE_ALIASES[norm(e.type)] || e.type });
+  add('workout', obj.workouts || obj.entrenamientos);
+  add('meal', obj.meals || obj.comidas);
+  add('bodyweight', obj.bodyweights || obj.bodyweight || obj.pesajes || obj.pesos);
+  const res = [];
+  for (const e of out) {
+    const sub = e.type === 'meal' && (e.items || e.foods || e.alimentos);
+    if (Array.isArray(sub) && sub.length) {
+      for (const it of sub) if (it && typeof it === 'object') res.push({ date: e.date, time: e.time, slot: e.slot || e.name, ...it, type: 'meal' });
+    } else res.push(e);
+  }
+  return res;
+}
+
 /**
  * Valida y normaliza la respuesta. ctx: { exercises, foods, templates, refDate }.
  * Devuelve { entries, warnings, questions }. Cada entry tiene `type` y sus campos ya limpios.
@@ -288,7 +374,11 @@ export function matchExercise(item, exercises) {
 export function parseAIResponse(text, { exercises = [], foods = [], templates = [], refDate }) {
   const raw = typeof text === 'string' ? parseJSONLoose(text) : text;
   const obj = Array.isArray(raw) ? { entries: raw } : raw;
-  if (!obj || !Array.isArray(obj.entries)) throw new AIError('formato', 'La respuesta de Gemini no tiene el formato esperado.');
+  if (!obj || typeof obj !== 'object') throw new AIError('formato', 'La respuesta de Gemini no tiene el formato esperado.');
+  const list = flattenEntries(obj);
+  if (!list.length && !['entries', 'workouts', 'meals', 'bodyweights'].some((k) => Array.isArray(obj[k]))) {
+    throw new AIError('formato', 'La respuesta de Gemini no tiene el formato esperado.');
+  }
   const warnings = [];
   const entries = [];
   const fixDate = (d, label) => {
@@ -304,8 +394,7 @@ export function parseAIResponse(text, { exercises = [], foods = [], templates = 
     return d;
   };
 
-  for (const e of obj.entries) {
-    if (!e || typeof e !== 'object') continue;
+  for (const e of list) {
     if (e.type === 'workout') {
       const tpl = templates.find((t) => t.id === e.templateId) || null;
       const name = String(e.name || tpl?.name || 'Entrenamiento').trim().slice(0, 60);
@@ -336,24 +425,29 @@ export function parseAIResponse(text, { exercises = [], foods = [], templates = 
     } else if (e.type === 'meal') {
       const food = foods.find((f) => f.id === e.foodId) || null;
       const qty = numOr(e.qty);
-      let m = normalizeMacros({ kcal: numOr(e.kcal), protein: numOr(e.protein), fat: numOr(e.fat), carbs: numOr(e.carbs) });
+      const pos = (v) => { const x = numOr(v); return x != null && x >= 0 ? Math.round(x * 10) / 10 : null; };
+      let m = normalizeMacros({ kcal: pos(pick(e, KCAL)), protein: pos(pick(e, PROT)), fat: pos(pick(e, FAT)), carbs: pos(pick(e, CARBS)) });
       if (food && m.kcal == null && m.protein == null) m = { ...scaleFood(food, qty > 0 ? qty : 1), kcalEstimated: false };
-      const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(e.time || '') ? e.time : null;
-      const name = String(e.name || food?.name || 'Comida').trim().slice(0, 80);
+      const rawTime = String(e.time || '').trim().padStart(5, '0');
+      const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime) ? rawTime : null;
+      const name = String(pick(e, ['name', 'nombre', 'food', 'descripcion', 'description']) || food?.name || 'Comida').trim().slice(0, 80);
+      const portion = String(pick(e, ['portion', 'porcion', 'porción', 'cantidad', 'quantity']) || '').trim().slice(0, 120);
       const bad = (m.kcal != null && m.kcal > 10000) || ['protein', 'fat', 'carbs'].some((k) => m[k] != null && m[k] > 1000);
       if (bad) warnings.push(`${name}: valores fuera de rango, revisalos.`);
+      if (m.kcal == null) warnings.push(`${name}: Gemini no estimó las calorías, completalas o volvé a interpretar.`);
       entries.push({
         type: 'meal',
         date: fixDate(e.date, name),
         time,
-        slot: MEAL_SLOTS[e.slot] ? e.slot : slotForTime(time || '13:00'),
+        slot: normSlot(e.slot) || slotForTime(time || '13:00'),
         name,
+        portion,
         foodId: food?.id || null,
         qty: food && qty > 0 ? qty : null,
         kcal: m.kcal, protein: m.protein, fat: m.fat, carbs: m.carbs,
       });
     } else if (e.type === 'bodyweight') {
-      const kg = numOr(e.kg);
+      const kg = numOr(pick(e, ['kg', 'weight', 'peso']));
       if (!(kg > 20 && kg < 400)) {
         warnings.push(`Peso corporal: "${e.kg}" no parece válido, lo dejé afuera.`);
         continue;
@@ -366,16 +460,30 @@ export function parseAIResponse(text, { exercises = [], foods = [], templates = 
   return { entries, warnings, questions };
 }
 
-/** Todo junto: arma el pedido con el contexto, llama y valida. */
-export async function interpretText(text, { all, refDate, refTime, config = getAIConfig(), fetchImpl } = {}) {
+/** Todo junto: arma el pedido con el contexto, llama y valida. Si el modelo ya no existe, elige otro disponible. */
+export async function interpretText(text, { all, refDate, refTime, config, fetchImpl } = {}) {
+  const saveModel = !config; // con la configuración del teléfono, el modelo elegido queda guardado
+  config = config || getAIConfig();
   const context = buildContext({ ...all, refDate });
-  const out = await callGemini({
+  const ask = (model) => callGemini({
     key: config.key,
-    model: config.model,
+    model,
     system: SYSTEM_PROMPT + '\n\nDATOS DEL USUARIO:\n' + context,
     user: buildUserMessage(text, refDate, refTime),
     fetchImpl,
   });
-  return parseAIResponse(out, { exercises: all.exercises, foods: all.foods, templates: all.templates, refDate });
+  let model = config.model;
+  let out;
+  try {
+    out = await ask(model);
+  } catch (err) {
+    if (err?.code !== 'modelo') throw err;
+    const alt = pickModel(await listModels(config.key, fetchImpl));
+    if (!alt || alt === model) throw err;
+    model = alt;
+    out = await ask(model);
+    if (saveModel) setAIConfig({ model });
+  }
+  const res = parseAIResponse(out, { exercises: all.exercises, foods: all.foods, templates: all.templates, refDate });
+  return { ...res, model, raw: String(out).slice(0, 20000) };
 }
-

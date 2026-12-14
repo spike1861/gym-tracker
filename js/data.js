@@ -127,6 +127,7 @@ export async function addFoodMeal(food, { date = today(), qty = 1, time = timeHM
 }
 
 // ---------- textos originales (registro con IA / pendientes) ----------
+const SLOT_TIMES = { desayuno: '08:30', almuerzo: '13:00', merienda: '17:30', cena: '21:00', snack: '11:00' };
 /** Guarda el texto tal cual, con fecha y hora, ANTES de intentar nada con la IA: así nunca se pierde. */
 export async function saveInput(text) {
   return db.put('inputs', { id: uid(), text: text.trim(), status: 'pending', error: null, draft: null, savedRefs: [], model: null });
@@ -182,7 +183,10 @@ export async function saveAIEntries(input, entries, model = null) {
       await db.putMany('sets', sets);
       refs.push({ store: 'sessions', id: session.id });
     } else if (e.type === 'meal') {
-      const m = await saveMeal({ ...e, time: e.time || (e.date === at.date ? at.time : null), source: 'ai', rawText: input.text });
+      // Sin hora: la del texto si es de ese momento del día; si no, una hora típica del momento.
+      const time = e.time || (e.date === at.date && slotForTime(at.time) === e.slot ? at.time : SLOT_TIMES[e.slot] || '13:00');
+      const { portion, include, ...meal } = e;
+      const m = await saveMeal({ ...meal, time, note: portion || '', source: 'ai', rawText: input.text });
       refs.push({ store: 'meals', id: m.id });
     } else if (e.type === 'bodyweight') {
       const b = await saveBodyweight({ kg: e.kg, date: e.date, time: e.date === at.date ? at.time : '', note: '' });

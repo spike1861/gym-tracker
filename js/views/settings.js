@@ -8,7 +8,7 @@ import { icons, actionSheet, confirmDialog, toast, openSheet } from '../ui.js';
 import { exercisePicker, exerciseEditSheet } from './shared.js';
 import { exportBackupFlow, exportCSVFlow, importFlow, snapshotsFlow } from './backup-ui.js';
 import { APP_VERSION } from '../version.js';
-import { getAIConfig, setAIConfig, listModels, DEFAULT_MODEL, AIError, cleanKey, looksLikeKey } from '../ai.js';
+import { getAIConfig, setAIConfig, listModels, pickModel, DEFAULT_MODEL, AIError, cleanKey, looksLikeKey } from '../ai.js';
 
 const REST_OPTIONS = [45, 60, 75, 90, 105, 120, 150, 180, 240];
 const INC_OPTIONS = [0.5, 1, 1.25, 2, 2.5, 5];
@@ -47,7 +47,13 @@ function aiKeySheet() {
             status.textContent = 'Probando…';
             try {
               const models = await listModels(key);
-              status.innerHTML = `<span class="green">Funciona</span> · ${models.length} modelos disponibles`;
+              // Si el modelo configurado no está disponible para esta clave, se elige el mejor que sí.
+              let note = '';
+              if (models.length && !models.some((m) => m.id === getAIConfig().model)) {
+                const best = pickModel(models);
+                if (best) { setAIConfig({ model: best }); changed = true; note = ` · modelo: ${esc(best)}`; }
+              }
+              status.innerHTML = `<span class="green">Funciona</span> · ${models.length} modelos disponibles${note}`;
             } catch (err) {
               status.textContent = err instanceof AIError ? err.message : 'No se pudo probar';
             }
@@ -80,7 +86,7 @@ function aiModelSheet() {
     let changed = false;
     let models = [];
     const listHTML = () => (models.length
-      ? `<div class="group">${models.map((m) => `<button class="row link" data-model="${esc(m.id)}"><span class="row-label">${esc(m.id)}</span>${m.id === cfg.model ? icons.check : ''}</button>`).join('')}</div>`
+      ? `<div class="group">${models.map((m) => `<button class="row link" data-model="${esc(m.id)}"><span class="row-label">${esc(m.id)}${m.id === pickModel(models) ? ' <span class="pill">recomendado</span>' : ''}</span>${m.id === cfg.model ? icons.check : ''}</button>`).join('')}</div>`
       : '');
     openSheet({
       title: 'Modelo de Gemini',
@@ -89,7 +95,7 @@ function aiModelSheet() {
         <div class="group">
           <label class="row"><input class="row-input left" data-f="model" type="text" value="${esc(cfg.model)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
         </div>
-        <p class="hint">Recomendado: <b>${DEFAULT_MODEL}</b> (rápido y con plan gratuito). Los modelos "flash" alcanzan para esto.</p>
+        <p class="hint">Recomendado: <b>${DEFAULT_MODEL}</b> (siempre el "flash" más nuevo, rápido y con plan gratuito). Si un modelo deja de existir, la app elige otro disponible sola.</p>
         <div data-list>${cfg.key ? '<p class="hint">Buscando modelos disponibles…</p>' : '<p class="hint">Con la clave configurada se listan los modelos disponibles.</p>'}</div>`,
       async onMount(el) {
         const box = el.querySelector('[data-list]');

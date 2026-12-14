@@ -2,6 +2,7 @@ import { describe, test, assert } from './runner.js';
 import {
   parseAIResponse, parseJSONLoose, extractText, callGemini, listModels, buildContext, buildUserMessage,
   matchExercise, weekdayOf, norm, AIError, cleanKey, looksLikeKey, errorFromResponse,
+  pickModel, normSlot, interpretText, RESPONSE_SCHEMA,
 } from '../js/ai.js';
 
 const exercises = [
@@ -217,3 +218,75 @@ test('errores de clave de Google Cloud con mensaje claro', () => {
   assert.equal(errorFromResponse(429, {}).code, 'limite');
 });
 
+
+describe('IA: comidas (formato nuevo y respuestas desprolijas)', () => {
+  test('formato pedido {workouts, meals, bodyweights}: una comida por plato, con porción', () => {
+    const r = parseAIResponse({
+      workouts: [],
+      meals: [
+        { date: '2026-12-08', slot: 'desayuno', name: 'Café con leche y 2 medialunas', portion: '1 taza + 2 medialunas', kcal: 420, protein: 11, fat: 18, carbs: 52 },
+        { date: '2026-12-08', slot: 'almuerzo', name: 'Milanesa con puré', portion: '1 milanesa + 1 plato', kcal: 780, protein: 42, fat: 35, carbs: 70 },
+        { date: '2026-12-08', slot: 'cena', name: 'Fideos con tuco', portion: '1 plato', kcal: 650, protein: 22, fat: 12, carbs: 110 },
+      ],
+      bodyweights: [{ date: '2026-12-08', kg: 80.1 }],
+      questions: [],
+    }, ctx);
+    assert.equal(r.entries.length, 4);
+    const meals = r.entries.filter((e) => e.type === 'meal');
+    assert.deepEqual(meals.map((m) => m.slot), ['desayuno', 'almuerzo', 'cena']);
+    assert.equal(meals[1].kcal, 780);
+    assert.equal(meals[1].portion, '1 milanesa + 1 plato');
+    assert.equal(r.entries[3].kg, 80.1);
+    assert.equal(r.warnings.length, 0);
+  });
+  test('comida con sub-elementos y nombres de campos en español/inglés', () => {
+    const r = parseAIResponse({ meals: [
+      { date: '2026-12-08', slot: 'Lunch', items: [
+        { nombre: 'Ensalada', calorias: '150', proteinas: 3, grasas: 9, carbohidratos: 12 },
+        { name: 'Pollo grillado', calories: 330, protein_g: 55, fat_g: 11, carbs_g: 0 },
+      ] },
+    ] }, ctx);
+    assert.equal(r.entries.length, 2);
+    assert.deepEqual(r.entries.map((e) => [e.name, e.slot, e.kcal]), [['Ensalada', 'almuerzo', 150], ['Pollo grillado', 'almuerzo', 330]]);
+    assert.equal(r.entries[1].protein, 55);
+  });
+  test('sin calorías ni macros → avisa para completarlas', () => {
+    const r = parseAIResponse({ meals: [{ date: '2026-12-08', slot: 'almuerzo', name: 'Algo' }] }, ctx);
+    assert.equal(r.entries[0].kcal, null);
+    assert.ok(r.warnings.some((w) => /no estimó las calorías/.test(w)));
+  });
+  test('momentos del día en distintas formas', () => {
+    assert.equal(normSlot('Desayuno'), 'desayuno');
+    assert.equal(normSlot('dinner'), 'cena');
+    assert.equal(normSlot('a la tarde'), 'merienda');
+    assert.equal(normSlot('postre'), 'snack');
+    assert.equal(normSlot('???'), null);
+  });
+  test('el esquema exige calorías y macros en cada comida', () => {
+    const req = RESPONSE_SCHEMA.properties.meals.items.required;
+    for (const k of ['slot', 'name', 'portion', 'kcal', 'protein', 'fat', 'carbs']) assert.ok(req.includes(k), k);
+  });
+});
+
+describe('IA: modelo', () => {
+  test('elige el alias "flash-latest" o el flash estable más nuevo', () => {
+    assert.equal(pickModel(['gemini-2.5-pro', 'gemini-flash-latest', 'gemini-3.5-flash']), 'gemini-flash-latest');
+    assert.equal(pickModel(['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash-preview-11-2026', 'gemini-3.5-pro']), 'gemini-3.5-flash');
+    assert.equal(pickModel([{ id: 'gemini-3.8-flash-preview' }, { id: 'gemini-3.5-pro' }]), 'gemini-3.8-flash-preview');
+    assert.equal(pickModel([]), null);
+  });
+  test('si el modelo configurado no existe, usa otro disponible', async () => {
+    const calls = [];
+    const fetchImpl = async (url) => {
+      calls.push(String(url));
+      if (/gemini-viejo:generateContent/.test(url)) return { ok: false, status: 404, json: async () => ({ error: { message: 'not found' } }) };
+      if (/\/models\?/.test(url)) return { ok: true, status: 200, json: async () => ({ models: [{ name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] }] }) };
+      return { ok: true, status: 200, json: async () => geminiOK(JSON.stringify({ workouts: [], meals: [], bodyweights: [{ date: '2026-12-08', kg: 80 }], questions: [] })) };
+    };
+    const all = { exercises, templates, sessions: [], sets: [], foods, bodyweight: [] };
+    const r = await interpretText('me pesé 80', { all, refDate: '2026-12-08', refTime: '09:00', config: { key: 'k', model: 'gemini-viejo' }, fetchImpl });
+    assert.equal(r.model, 'gemini-3.5-flash');
+    assert.equal(r.entries[0].kg, 80);
+    assert.ok(calls.some((u) => /gemini-3\.5-flash:generateContent/.test(u)));
+  });
+});

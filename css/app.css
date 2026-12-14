@@ -354,6 +354,22 @@ input.num {
 .row-input.left { text-align: left; color: var(--text); }
 .steps { margin: 0 16px; padding: 12px 16px 12px 36px; border-radius: 12px; background: var(--bg3); color: var(--text2); font-size: 15px; line-height: 1.5; }
 
+/* revisión de comidas */
+.ai-meal { margin: 0 16px; padding: 12px; border-radius: var(--r); background: var(--bg2); }
+.ai-meal-name { width: 100%; border: 0; outline: none; background: transparent; font-size: 17px; font-weight: 600; padding: 2px 0; }
+.ai-meal-name:focus { box-shadow: inset 0 -2px 0 var(--blue); }
+.ai-meal .sub { margin-top: 2px; }
+.ai-macros { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+.ai-macro { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ai-macro span { font-size: 12px; color: var(--text2); }
+.ai-macro .ai-num { width: 100%; text-align: center; padding: 0 4px; }
+.ai-meal-meta { display: flex; gap: 8px; margin-top: 10px; }
+.chip-select { height: 32px; border: 0; outline: none; border-radius: 8px; background: var(--bg3); color: var(--text); padding: 0 10px; font-size: 15px; }
+.ai-total { margin: 12px 16px 0; padding: 12px 16px; border-radius: var(--r); background: rgba(231, 102, 36, 0.12); }
+.ai-total-head { font-size: 13px; color: var(--text2); }
+.ai-total-kcal { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.ai-total-kcal span { font-size: 15px; font-weight: 500; color: var(--text2); }
+
 /* ---------- ajustes ---------- */
 .tpl-item { gap: 8px; padding-right: 4px; }
 .tpl-item .row-main .row-label { white-space: normal; line-height: 1.2; }
