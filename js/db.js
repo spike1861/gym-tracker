@@ -1,6 +1,6 @@
 // IndexedDB: esquema versionado con migraciones, copias de seguridad automáticas y export.
 import { uid, nowISO } from './util.js';
-import { DEFAULT_EXERCISES, DEFAULT_TEMPLATES, DEFAULT_FOODS } from './defaults.js';
+import { DEFAULT_EXERCISES, DEFAULT_TEMPLATES, DEFAULT_FOODS, ROUTINE_EXERCISES, ROUTINE_TEMPLATES } from './defaults.js';
 
 export const DB_NAME = 'gym-tracker';
 const SAFETY_DB = 'gym-tracker-safety';
@@ -55,7 +55,63 @@ export const MIGRATIONS = [
       db.createObjectStore('inputs', { keyPath: 'id' }).createIndex('status', 'status');
     },
   },
+  {
+    version: 4,
+    description: 'Rutinas del usuario: Push, Espalda, Piernas 1 y Piernas 2',
+    schema(db, tx) {
+      // Lee lo que hay y escribe dentro de la misma transacción de la actualización (no borra nada).
+      const exStore = tx.objectStore('exercises');
+      const tplStore = tx.objectStore('templates');
+      exStore.getAll().onsuccess = (e1) => {
+        tplStore.getAll().onsuccess = (e2) => {
+          const out = applyRoutines(e1.target.result, e2.target.result, nowISO());
+          for (const x of out.exercises) exStore.put(x);
+          for (const t of out.templates) tplStore.put(t);
+        };
+      };
+    },
+  },
 ];
+
+const normName = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Carga las rutinas del usuario sobre lo que ya hay (puro, testeado).
+ * - Ejercicios: si existe con ese id, o con el mismo nombre/alias (por ej. creado con palabras), se reutiliza:
+ *   se suman los alias, se desarchiva y solo cambia el nombre si `rename`. Sus ajustes (salto, descanso) se respetan.
+ *   Si no existe, se crea.
+ * - Plantillas: se escriben las de la rutina (mismos ids que las de ejemplo, así el historial sigue igual).
+ *   Las demás plantillas no se tocan.
+ * Devuelve solo los registros a escribir.
+ */
+export function applyRoutines(exercises, templates, now) {
+  const byId = new Map(exercises.map((e) => [e.id, e]));
+  const byName = new Map();
+  for (const e of exercises) for (const n of [e.name, ...(e.aliases || [])]) if (!byName.has(normName(n))) byName.set(normName(n), e);
+  const idMap = new Map();
+  const outEx = [];
+  for (const { rename, ...def } of ROUTINE_EXERCISES) {
+    const cur = byId.get(def.id) || [def.name, ...def.aliases].map((n) => byName.get(normName(n))).find(Boolean);
+    if (cur) {
+      const aliases = [...(cur.aliases || [])];
+      for (const a of [...def.aliases, ...(cur.name !== def.name ? [def.name] : [])]) if (!aliases.some((x) => normName(x) === normName(a))) aliases.push(a);
+      const name = rename && cur.id === def.id ? def.name : cur.name;
+      outEx.push({ ...cur, name, aliases: aliases.filter((a) => normName(a) !== normName(name)), archived: false, updatedAt: now });
+      idMap.set(def.id, cur.id);
+    } else {
+      outEx.push({ ...def, createdAt: now, updatedAt: now });
+      idMap.set(def.id, def.id);
+    }
+  }
+  const tplById = new Map(templates.map((t) => [t.id, t]));
+  const outTpl = ROUTINE_TEMPLATES.map((t) => ({
+    ...t,
+    items: t.items.map((i) => ({ ...i, exerciseId: idMap.get(i.exerciseId) || i.exerciseId })),
+    createdAt: tplById.get(t.id)?.createdAt || now,
+    updatedAt: now,
+  }));
+  return { exercises: outEx, templates: outTpl };
+}
 
 export const DB_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 export const storesFor = (migrations) => [...new Set(migrations.flatMap((m) => m.stores || []))];

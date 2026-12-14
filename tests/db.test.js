@@ -1,18 +1,18 @@
 // Prueba la maquinaria de migraciones con una base temporal real de IndexedDB.
 import { describe, test, assert } from './runner.js';
-import { openDatabase, reqP, txDone, MIGRATIONS, DB_VERSION, STORES, migrateDump } from '../js/db.js';
+import { openDatabase, reqP, txDone, MIGRATIONS, DB_VERSION, STORES, migrateDump, applyRoutines } from '../js/db.js';
 
 const NAME = 'gym-test-' + Date.now();
 const deleteDb = (name) => new Promise((res) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => res(); });
 
 describe('db: migraciones', () => {
-  test('la migración v1 crea todos los stores y carga ejercicios y plantillas por defecto', async () => {
+  test('instalación nueva: crea todos los stores y termina con las rutinas del usuario', async () => {
     const db = await openDatabase(NAME + '-real', MIGRATIONS);
     for (const s of STORES) assert.ok(db.objectStoreNames.contains(s), 'falta ' + s);
     const ex = await reqP(db.transaction('exercises').objectStore('exercises').getAll());
     const tpl = await reqP(db.transaction('templates').objectStore('templates').getAll());
     assert.ok(ex.length >= 15);
-    assert.deepEqual(tpl.map((t) => t.name).sort(), ['Legs', 'Pull', 'Push']);
+    assert.deepEqual(tpl.map((t) => t.name).sort(), ['Espalda', 'Piernas 1', 'Piernas 2', 'Push']);
     assert.ok(tpl.every((t) => t.items.every((i) => ex.some((e) => e.id === i.exerciseId))), 'plantillas con ejercicios inexistentes');
     db.close();
     await deleteDb(NAME + '-real');
@@ -75,6 +75,50 @@ describe('db: migraciones', () => {
     assert.equal((await reqP(db.transaction('meals').objectStore('meals').get('m1'))).name, 'Pollo');
     db.close();
     await deleteDb(name);
+  });
+
+  test('v3 → v4 (rutinas): carga Push, Espalda, Piernas 1 y 2 sin perder nada', async () => {
+    const name = NAME + '-v4';
+    let db = await openDatabase(name, MIGRATIONS.slice(0, 3));
+    let tx = db.transaction(['exercises', 'templates', 'sessions', 'sets'], 'readwrite');
+    // Un "Hip thrust" creado con palabras, una plantilla propia, un ejercicio con salto cambiado y una sesión vieja.
+    tx.objectStore('exercises').put({ id: 'ex-abc', name: 'hip thrust', muscle: 'gluteos', kind: 'weight', increment: 5, aliases: [] });
+    const banca = await reqP(tx.objectStore('exercises').get('ex-press-banca'));
+    tx.objectStore('exercises').put({ ...banca, increment: 1.25 });
+    tx.objectStore('templates').put({ id: 'tpl-mia', name: 'Brazos', order: 9, items: [] });
+    tx.objectStore('sessions').put({ id: 's1', date: '2026-12-01', templateId: 'tpl-legs', status: 'done' });
+    tx.objectStore('sets').put({ id: 'x1', sessionId: 's1', exerciseId: 'ex-sentadilla', weight: 80, reps: 8, done: true });
+    await txDone(tx);
+    db.close();
+    db = await openDatabase(name, MIGRATIONS.slice(0, 4));
+    const tpls = await reqP(db.transaction('templates').objectStore('templates').getAll());
+    const exs = await reqP(db.transaction('exercises').objectStore('exercises').getAll());
+    const ex = (id) => exs.find((e) => e.id === id);
+    const tpl = (id) => tpls.find((t) => t.id === id);
+    assert.deepEqual(['tpl-push', 'tpl-pull', 'tpl-legs', 'tpl-legs-2'].map((id) => tpl(id).name), ['Push', 'Espalda', 'Piernas 1', 'Piernas 2']);
+    assert.equal(tpl('tpl-push').items.length, 7);
+    assert.equal(tpl('tpl-pull').items.length, 7);
+    assert.ok(tpl('tpl-legs').items.every((i) => i.sets === 3));
+    assert.ok(tpl('tpl-mia'), 'las plantillas propias quedan');
+    assert.equal(tpl('tpl-legs').items[2].exerciseId, 'ex-abc', 'reusa el hip thrust que ya existía');
+    assert.equal(tpl('tpl-legs-2').items[2].exerciseId, 'ex-sentadilla-maquina');
+    assert.ok(!exs.some((e) => e.id === 'ex-hip-thrust'), 'no duplica');
+    assert.equal(ex('ex-abc').increment, 5);
+    assert.equal(ex('ex-press-banca').increment, 1.25, 'respeta los ajustes');
+    assert.equal(ex('ex-press-militar').name, 'Press militar con mancuernas');
+    assert.equal(ex('ex-lagartijas-profundas').kind, 'bodyweight');
+    assert.ok(ex('ex-curl-femoral').aliases.includes('leg curl'));
+    assert.ok(ex('ex-sentadilla'), 'los ejercicios viejos quedan');
+    assert.equal((await reqP(db.transaction('sets').objectStore('sets').get('x1'))).weight, 80);
+    db.close();
+    await deleteDb(name);
+  });
+
+  test('rutinas: todos los ejercicios de las plantillas existen', () => {
+    const out = applyRoutines([], [], '2026-12-13T00:00:00.000Z');
+    const ids = new Set(out.exercises.map((e) => e.id));
+    for (const t of out.templates) for (const i of t.items) assert.ok(ids.has(i.exerciseId), i.exerciseId);
+    assert.ok(out.exercises.every((e) => !('rename' in e)));
   });
 
   test('un backup v1 importado recibe las frecuentes de ejemplo (y uno v2 conserva las suyas)', () => {

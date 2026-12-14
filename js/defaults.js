@@ -58,6 +58,44 @@ export const DEFAULT_TEMPLATES = [
   { id: 'tpl-legs', name: 'Legs', order: 2, items: items('sentadilla', 'peso-muerto-rumano', 'prensa', 'curl-femoral', 'gemelos') },
 ];
 
+// ---------- rutinas del usuario (migración v4) ----------
+// Ejercicios que usan sus rutinas. `rename: true` = cambia el nombre de uno que ya existe con ese id.
+// Si ya hay un ejercicio con el mismo nombre o alias (por ejemplo creado con palabras), se usa ese.
+export const ROUTINE_EXERCISES = [
+  // Piernas
+  ex('sentadilla-banco', 'Sentadilla al banco', 'cuadriceps', { aliases: ['sentadilla al banco bajito', 'sentadillas al banco', 'box squat'], restSec: 150 }),
+  ex('peso-muerto-rumano', 'Peso muerto rumano', 'isquios', { aliases: ['rumano', 'pmr', 'rdl'], restSec: 120 }),
+  ex('hip-thrust', 'Hip thrust', 'gluteos', { aliases: ['hipthrust', 'empuje de cadera'], restSec: 120 }),
+  ex('sentadilla-maquina', 'Sentadilla en máquina', 'cuadriceps', { increment: 5, aliases: ['máquina de sentadillas', 'maquina de sentadilla', 'hack squat', 'sentadilla hack'], restSec: 150 }),
+  ex('curl-femoral', 'Curl femoral', 'isquios', { aliases: ['femorales', 'leg curl'] }),
+  ex('extension-cuadriceps', 'Extensión de cuádriceps', 'cuadriceps', { aliases: ['sillón de cuádriceps', 'extensiones', 'leg extension'] }),
+  // Push
+  ex('press-banca', 'Press de banca', 'pecho', { aliases: ['banca', 'press plano', 'pecho plano'], restSec: 120 }),
+  ex('press-inclinado-mancuernas', 'Press inclinado con mancuernas 30°', 'pecho', { rename: true, aliases: ['inclinado', 'press inclinado', 'pecho inclinado', 'pecho inclinado mancuernas'] }),
+  ex('press-militar', 'Press militar con mancuernas', 'hombros', { rename: true, aliases: ['militar', 'press de hombros', 'press militar'], restSec: 120 }),
+  ex('lagartijas-profundas', 'Lagartijas profundas', 'pecho', { kind: 'bodyweight', aliases: ['lagartijas', 'flexiones profundas', 'flexiones', 'deficit push ups'] }),
+  ex('fondos', 'Fondos', 'triceps', { kind: 'bodyweight', aliases: ['fondos en paralelas', 'dips'] }),
+  ex('elevaciones-laterales', 'Elevaciones laterales', 'hombros', { increment: 1, aliases: ['laterales', 'vuelos laterales', 'lat raise'] }),
+  ex('triceps-polea-sobre-cabeza', 'Extensión de tríceps sobre la cabeza en polea', 'triceps', { aliases: ['cable overhead tricep', 'overhead tricep', 'tríceps sobre la cabeza', 'triceps overhead'] }),
+  // Espalda
+  ex('chinup-un-brazo', 'Chin-up a un brazo', 'espalda', { kind: 'bodyweight', aliases: ['chinup a un brazo', 'chin up a un brazo', 'dominada a un brazo'], restSec: 120 }),
+  ex('dominadas', 'Dominadas', 'espalda', { kind: 'bodyweight', aliases: ['dominada', 'pull ups', 'pullups', 'pullups con peso', 'dominadas con peso'], restSec: 120 }),
+  ex('remo-maquina', 'Remo en máquina', 'espalda', { increment: 5, aliases: ['rows con máquina', 'rows con maquina', 'remo sentado en máquina'] }),
+  ex('jalon-pecho', 'Jalón al pecho', 'espalda', { aliases: ['jalón', 'polea al pecho', 'lat pulldown', 'lat pulldown máquina'] }),
+  ex('remo-un-brazo-45', 'Remo a un brazo en banco 45°', 'espalda', { aliases: ['single arm row', 'single arm row 45', 'remo a un brazo'] }),
+  ex('curl-martillo', 'Curl martillo', 'biceps', { increment: 1, aliases: ['martillo', 'bicep curl martillo', 'curl de bíceps martillo'] }),
+  ex('curl-barra', 'Curl de bíceps', 'biceps', { rename: true, aliases: ['curl', 'curl de bíceps', 'curl normal', 'bicep curl', 'curl con barra'] }),
+];
+
+// Rutinas: 3 series cada ejercicio. Las reps solo se usan la primera vez; después se precarga lo de la última vez.
+const routine = (...ids) => ids.map((id) => ({ exerciseId: 'ex-' + id, sets: 3, reps: 10 }));
+export const ROUTINE_TEMPLATES = [
+  { id: 'tpl-push', name: 'Push', order: 0, items: routine('press-banca', 'press-inclinado-mancuernas', 'press-militar', 'lagartijas-profundas', 'fondos', 'elevaciones-laterales', 'triceps-polea-sobre-cabeza') },
+  { id: 'tpl-pull', name: 'Espalda', order: 1, items: routine('chinup-un-brazo', 'dominadas', 'remo-maquina', 'jalon-pecho', 'remo-un-brazo-45', 'curl-martillo', 'curl-barra') },
+  { id: 'tpl-legs', name: 'Piernas 1', order: 2, items: routine('sentadilla-banco', 'peso-muerto-rumano', 'hip-thrust', 'curl-femoral', 'extension-cuadriceps') },
+  { id: 'tpl-legs-2', name: 'Piernas 2', order: 3, items: routine('sentadilla-banco', 'peso-muerto-rumano', 'sentadilla-maquina', 'curl-femoral', 'extension-cuadriceps') },
+];
+
 export const MEAL_SLOTS = {
   desayuno: 'Desayuno',
   almuerzo: 'Almuerzo',

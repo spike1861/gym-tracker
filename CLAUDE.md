@@ -54,6 +54,9 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 - `exercises` {id, name, muscle, kind: 'weight'|'bodyweight', increment, restSec, aliases[], archived}
   - Los ejercicios por defecto tienen ids fijos (`ex-press-banca`) para que backups e IA coincidan.
 - `templates` {id, name, order, items: [{exerciseId, sets, reps}]}
+  - Rutinas del usuario (migración v4, `ROUTINE_*` en defaults.js, `applyRoutines` en db.js): Push, Espalda,
+    Piernas 1 y Piernas 2 (3 series por ejercicio; las reps solo valen la primera vez). Reusan los ids de las
+    plantillas de ejemplo (`tpl-push`, `tpl-pull`, `tpl-legs`) + `tpl-legs-2`.
 - `sessions` {id, date 'YYYY-MM-DD', name, templateId, status: 'active'|'done', startedAt, endedAt,
   note, source: 'manual'|'ai', exerciseIds[] (orden)}
 - `sets` {id, sessionId, exerciseId, order, weight (kg; en peso corporal = lastre), reps, done, doneAt}
