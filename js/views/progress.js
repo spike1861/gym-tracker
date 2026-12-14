@@ -1,6 +1,6 @@
 // Progreso: resumen con gráficas y detalle por ejercicio.
 import { loadAll, exMapOf, getSettings } from '../data.js';
-import { esc, today, fmtKg, fmtNum, formatDate, daysBetween, addDays } from '../util.js';
+import { esc, today, fmtKg, fmtNum, formatDate, daysBetween, addDays, durationText } from '../util.js';
 import { makeBodyweightLookup, summarizeSets, kgText } from '../calc.js';
 import { MUSCLES } from '../defaults.js';
 import {
@@ -13,6 +13,7 @@ import {
   nutritionBarsOption, energyWeightOption,
 } from '../charts.js';
 import { dailyNutrition, nutritionSeries, weeklyEnergy, estimateMaintenance } from '../nutrition.js';
+import { projectE1rm, suggestRestart, PROJECTION } from '../projection.js';
 import { icons } from '../ui.js';
 
 const RANGE_KEY = 'gym.range';
@@ -270,6 +271,57 @@ export const overview = {
   },
 };
 
+// ---------- proyección ----------
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** Bloque "Proyección" del detalle: rango a 4 y 8 semanas + una frase de confianza; o por qué no hay. */
+function projectionHTML(proj, { restart, inc }) {
+  if (!proj || proj.status === 'none') return '';
+  const kg = (v) => fmtKg(Math.round(v * 2) / 2); // a medio kilo: más precisión sería falsa
+  if (proj.status === 'paused') {
+    const when = formatDate(proj.last.date, { weekday: false });
+    const tip = restart
+      ? `Para retomar, probá con <b>${fmtKg(restart.weight)} kg</b> (≈${Math.round(restart.factor * 100)}% de los ${fmtKg(restart.fromWeight)} kg de la última vez) y subí desde ahí.`
+      : 'Podés retomar con un peso parecido al de la última vez, o un salto menos si lo sentís pesado.';
+    return `
+      <div class="section-title">Proyección</div>
+      <div class="card proj-card">
+        <div class="proj-title">La última vez fue hace ${durationText(proj.daysSinceLast)} (${when})</div>
+        <p class="proj-text">${tip} La proyección vuelve a aparecer cuando lo hagas unas semanas seguidas.</p>
+      </div>`;
+  }
+  if (proj.status === 'few') {
+    return `
+      <div class="section-title">Proyección</div>
+      <div class="card proj-card">
+        <p class="proj-text">Con ${plural(proj.n, 'sesión', 'sesiones')}${proj.afterBreak ? ' desde que volviste' : ''} todavía no alcanza para proyectar: hacen falta al menos ${PROJECTION.minSessions} sesiones en 2 semanas o más.</p>
+      </div>`;
+  }
+  const span = durationText(Math.max(1, proj.spanDays));
+  const sentence = {
+    high: `Con ${proj.n} sesiones en ${span}, es una proyección bastante confiable si seguís entrenando parecido.`,
+    medium: `Con ${proj.n} sesiones en ${span}, es una estimación razonable, pero con margen.`,
+    low: proj.n < 6
+      ? `Con solo ${proj.n} sesiones es una primera idea: el rango es amplio y se va a ir afinando a medida que registres más.`
+      : 'Tus resultados varían bastante de una sesión a otra, así que el rango es amplio: tomala como orientativa.',
+  }[proj.confidence];
+  const extra = [
+    proj.trend === 'down' ? 'Ojo: con estos datos la curva viene bajando.' : proj.trend === 'flat' ? 'Por ahora la curva viene estable.' : '',
+    proj.afterBreak ? `Cuenta desde que volviste después de la pausa.` : '',
+  ].filter(Boolean).join(' ');
+  return `
+    <div class="section-title">Proyección</div>
+    <div class="tiles">
+      ${proj.at.map((a) => `
+        <div class="tile proj-tile">
+          <div class="tile-label">En ${a.days / 7} semanas</div>
+          <div class="tile-value">${kg(a.lo)}–${kg(a.hi)}<small> kg</small></div>
+          <div class="sub">Más probable: ${kg(a.mid)}</div>
+        </div>`).join('')}
+    </div>
+    <p class="hint proj-hint"><span class="conf conf-${proj.confidence}">${{ high: 'Confianza alta', medium: 'Confianza media', low: 'Confianza baja' }[proj.confidence]}</span> ${sentence}${extra ? ' ' + extra : ''}</p>`;
+}
+
 // ---------- detalle de un ejercicio ----------
 export const exercise = {
   async render(el, { id }) {
@@ -295,6 +347,13 @@ export const exercise = {
     const delta = current && base && current !== base && current.date >= from ? current.e1rm - base.e1rm : null;
     const best = withE.reduce((a, p) => (!a || p.e1rm > a.e1rm ? p : a), null);
     const sessionsById = new Map(all.sessions.map((s) => [s.id, s]));
+    const proj = useReps ? null : projectE1rm(points, to);
+    let restart = null;
+    if (proj?.status === 'paused') {
+      const lastSets = all.sets.filter((s) => s.sessionId === proj.last.sessionId && s.exerciseId === id && s.done).sort((a, b) => a.order - b.order);
+      restart = suggestRestart(lastSets, proj.daysSinceLast, ex.increment || 2.5);
+    }
+    const chartTo = proj?.status === 'ok' ? proj.at[proj.at.length - 1].date : to;
 
     const hero = useReps
       ? `<div class="hero"><div class="hero-num">${points.length ? Math.max(...points.map((p) => p.maxReps)) : '—'}<small> reps</small></div>
@@ -328,7 +387,14 @@ export const exercise = {
         ${points.length ? `
           ${useReps
             ? chartCard({ id: 'reps', title: 'Reps máximas por sesión', empty: !inRange.length })
-            : chartCard({ id: 'e1rm', title: '1RM estimado', sub: 'Mejor serie de cada sesión (fórmula de Epley)', empty: !inRange.some((p) => p.e1rm != null) })}
+            : chartCard({
+                id: 'e1rm',
+                title: '1RM estimado',
+                sub: 'Mejor serie de cada sesión (fórmula de Epley)',
+                empty: !inRange.some((p) => p.e1rm != null) && proj?.status !== 'ok',
+                legend: proj?.status === 'ok' ? legendHTML([{ label: '1RM estimado', color: C.series[0], kind: 'line' }, { label: 'Proyección', color: C.series[0], kind: 'dash' }, { label: 'Rango probable (80%)', color: 'rgba(51,140,237,0.35)' }]) : '',
+              })}
+          ${projectionHTML(proj, { restart, inc: ex.increment })}
           ${chartCard({ id: 'max', title: 'Peso máximo', sub: ex.kind === 'bodyweight' ? 'Peso corporal + lastre' : 'Serie más pesada de cada sesión', height: 190, empty: !inRange.some((p) => p.maxWeight != null) })}
           ${chartCard({ id: 'vol', title: 'Volumen por sesión', sub: 'Series × reps × kg', height: 190, empty: !inRange.some((p) => p.volume > 0) })}
           <div class="group-title">Sesiones del período</div>
@@ -341,7 +407,7 @@ export const exercise = {
       if (node) mountChart(node, opt);
     };
     if (useReps) mount('reps', maxRepsOption({ points, from, to }));
-    else mount('e1rm', e1rmOption({ points, from, to }));
+    else mount('e1rm', e1rmOption({ points, from, to: chartTo, projection: proj, today: to }));
     mount('max', maxWeightOption({ points, from, to }));
     mount('vol', volumeBarsOption({ points, from, to }));
   },

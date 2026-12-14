@@ -73,6 +73,13 @@ export function monthLabel(k) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** "10 días", "6 semanas", "4 meses". */
+export function durationText(days) {
+  if (days < 14) return `${days} ${days === 1 ? 'día' : 'días'}`;
+  if (days < 90) return `${Math.round(days / 7)} semanas`;
+  return `${Math.round(days / 30.4)} meses`;
+}
+
 export function timeHM(d = new Date()) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }

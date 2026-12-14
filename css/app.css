@@ -293,6 +293,19 @@ input.num {
 .hero-num small { font-size: 22px; font-weight: 600; color: var(--text2); letter-spacing: 0; }
 .hero .sub { font-size: 15px; margin-top: 4px; }
 
+/* ---------- proyección ---------- */
+.proj-tile { min-height: 0; }
+.proj-tile .tile-value { font-size: 24px; white-space: nowrap; }
+.proj-hint { margin-top: 10px; }
+.conf { display: inline-block; margin-right: 4px; padding: 1px 7px; border-radius: 8px; font-size: 12px; font-weight: 600; background: var(--fill); color: var(--text); }
+.proj-card { padding: 14px 16px; }
+.proj-title { font-weight: 600; }
+.proj-text { margin: 4px 0 0; color: var(--text2); font-size: 15px; line-height: 1.4; }
+.proj-card .proj-title + .proj-text { margin-top: 6px; }
+.restart { margin: 4px 8px 8px; padding: 10px 12px; border-radius: 12px; background: rgba(10, 132, 255, 0.12); display: flex; align-items: center; gap: 10px; }
+.restart-text { flex: 1; font-size: 14px; color: var(--text2); line-height: 1.35; }
+.restart-text b { color: var(--text); }
+
 /* ---------- ajustes ---------- */
 .tpl-item { gap: 8px; padding-right: 4px; }
 .tpl-item .row-main .row-label { white-space: normal; line-height: 1.2; }

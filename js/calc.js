@@ -139,3 +139,21 @@ export function lastDateForTemplate(sessions, templateId) {
   for (const s of sessions) if (s.templateId === templateId && (!best || s.date > best)) best = s.date;
   return best;
 }
+
+/**
+ * Regresión lineal simple (mínimos cuadrados).
+ * Devuelve { slope, intercept, se (error de la pendiente), sigma (desvío de los residuos), n, mx, sxx, sse } o null.
+ */
+export function linearFit(xs, ys) {
+  const n = xs.length;
+  if (n < 2) return null;
+  const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
+  if (sxx < 1e-12) return null;
+  const slope = sxy / sxx, intercept = my - slope * mx;
+  let sse = 0;
+  for (let i = 0; i < n; i++) sse += (ys[i] - (intercept + slope * xs[i])) ** 2;
+  const sigma = n > 2 ? Math.sqrt(sse / (n - 2)) : Infinity;
+  return { slope, intercept, se: sigma / Math.sqrt(sxx), sigma, n, mx, sxx, sse };
+}

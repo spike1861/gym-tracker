@@ -2,7 +2,8 @@
 import * as db from '../db.js';
 import { loadAll, getSettings, exMapOf, activeSessionOf, makeSets, finishSession, deleteSession } from '../data.js';
 import { go } from '../router.js';
-import { esc, today, dayLabel, formatDate, fmtKg, fmtNum, parseNum, roundTo, isValidDateKey, nowISO } from '../util.js';
+import { esc, today, dayLabel, formatDate, fmtKg, fmtNum, parseNum, roundTo, isValidDateKey, nowISO, daysBetween, durationText } from '../util.js';
+import { suggestRestart, PROJECTION } from '../projection.js';
 import { indexByExercise, lastFromIndex, prefillSets, summarizeSets, kgText, sessionStats, makeBodyweightLookup } from '../calc.js';
 import { MUSCLES } from '../defaults.js';
 import { icons, openSheet, actionSheet, confirmDialog, toast, selectOnFocus } from '../ui.js';
@@ -59,6 +60,18 @@ export async function render(el, params = {}) {
     if (sel) return sel;
     return isActive() ? list.find((s) => !s.done) ?? null : null;
   };
+  /** Si hace más de 4 semanas que no hacés el ejercicio: peso sugerido para retomar (o null). */
+  const restartFor = (exId) => {
+    const last = lastOf(exId);
+    if (!last || !isActive()) return null;
+    const days = daysBetween(last.session.date, session.date);
+    if (days <= PROJECTION.gapDays) return null;
+    const r = suggestRestart(last.sets, days, exOf(exId).increment || 2.5);
+    const undone = setsOf(exId).filter((s) => !s.done);
+    // Solo mientras las series sin marcar sigan más pesadas que lo sugerido (si ya bajaste el peso, no insiste).
+    if (!r || !undone.length || Math.max(...undone.map((s) => s.weight)) <= r.weight) return null;
+    return r;
+  };
   const saveSet = (s) => db.put('sets', s);
   const saveSession = () => db.put('sessions', session);
 
@@ -114,6 +127,7 @@ export async function render(el, params = {}) {
     const sub = expanded ? lastTxt : done.length ? summarizeSets(done, ex) : lastTxt;
     const sel = expanded ? selectedIn(exId) : null;
     const undone = list.filter((s) => !s.done);
+    const restart = expanded ? restartFor(exId) : null;
     return `
       <section class="card ex-card ${expanded ? 'expanded' : ''} ${allDone ? 'complete' : ''}" data-ex="${exId}">
         <button class="ex-head" data-action="toggle">
@@ -123,6 +137,11 @@ export async function render(el, params = {}) {
           </div>
           ${badge}
         </button>
+        ${expanded && restart ? `
+          <div class="restart">
+            <div class="restart-text">Última vez hace ${durationText(restart.daysOff)}. Para retomar: <b>${esc(kgText(restart.weight, ex))}</b> (≈${Math.round(restart.factor * 100)}%).</div>
+            <button class="chip accent" data-action="restart">Usar</button>
+          </div>` : ''}
         ${expanded ? `
           <div class="set-list">
             ${list.map((s, i) => setRowHTML(s, i, ex, sel)).join('')}
@@ -356,6 +375,17 @@ export async function render(el, params = {}) {
         return draw();
       case 'delete-set': return deleteSet(s, ex);
       case 'same': return sameAsLast(exId);
+      case 'restart': {
+        const r = restartFor(exId);
+        if (!r) return;
+        const undone = setsOf(exId).filter((x) => !x.done);
+        // Serie i sin marcar ← serie i de la última vez × factor (las extra toman el peso sugerido).
+        const doneCount = setsOf(exId).length - undone.length;
+        undone.forEach((x, i) => { x.weight = r.sets[doneCount + i]?.weight ?? r.weight; });
+        await db.putMany('sets', undone);
+        toast(`Pesos ajustados para retomar`);
+        return draw();
+      }
       case 'add-set': {
         const list = setsOf(exId);
         const base = list[list.length - 1] || prefillSets(lastOf(exId))[0];

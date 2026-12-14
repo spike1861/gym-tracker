@@ -1,6 +1,8 @@
 // Nutrición (puro, testeado): macros, totales por día, balance semanal y mantenimiento estimado.
 import { addDays, daysBetween } from './util.js';
 import { weekStart, bodyweightTrend } from './stats.js';
+import { linearFit } from './calc.js';
+export { linearFit };
 
 export const KCAL_PER_KG = 7700; // aproximación clásica de energía por kg de peso corporal
 
@@ -107,21 +109,6 @@ export function weeklyEnergy({ meals, bodyweight, from, to }) {
     });
   }
   return weeks;
-}
-
-/** Regresión lineal simple: pendiente, ordenada y error estándar de la pendiente. */
-export function linearFit(xs, ys) {
-  const n = xs.length;
-  if (n < 2) return null;
-  const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
-  let sxx = 0, sxy = 0;
-  for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
-  if (sxx === 0) return null;
-  const slope = sxy / sxx, intercept = my - slope * mx;
-  let sse = 0;
-  for (let i = 0; i < n; i++) sse += (ys[i] - (intercept + slope * xs[i])) ** 2;
-  const se = n > 2 ? Math.sqrt(sse / (n - 2) / sxx) : Infinity;
-  return { slope, intercept, se };
 }
 
 /**

@@ -32,9 +32,10 @@ js/views/shared.js          empezar entrenamiento, peso, selector/editor de ejer
 js/views/backup-ui.js       flujos de exportar/importar/copias
 js/db.js                    IndexedDB, MIGRATIONS, snapshots de seguridad, export
 js/data.js                  operaciones de dominio (sesiones, series, ajustes)
-js/calc.js                  cálculos puros: 1RM, volumen, última vez, resúmenes
+js/calc.js                  cálculos puros: 1RM, volumen, última vez, resúmenes, regresión lineal
 js/stats.js                 series temporales para gráficas: rangos, semanas, tendencia, récords
 js/nutrition.js             macros, totales por día, series de nutrición, mantenimiento estimado
+js/projection.js            proyección del 1RM (curva saturante + rango), bloques/pausas, peso para retomar
 js/charts.js                ECharts: carga diferida, tema y constructores de cada gráfica; sparklines SVG
 js/backup.js                validar/combinar/migrar backups, CSV, compartir
 js/defaults.js              ejercicios, plantillas y ajustes por defecto
@@ -88,6 +89,21 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
   el ruido (agua, sal) domina. Rango = error de la pendiente + error del promedio. Hace falta ≥10 días con
   comidas y ≥3 pesajes que cubran ≥14 días; confianza baja/media/alta según cantidad de datos.
 
+## Proyección (etapa 4)
+- Modelo: `e1RM = a + b·ln(1 + t/s)` por mínimos cuadrados, t = días reales desde el inicio del bloque
+  (sube y se aplana; sesiones irregulares no la deforman). s ∈ {7,14,30,60,120} elegida por mejor ajuste
+  si hay ≥6 sesiones; si no, s = 30 fija (no sobreajustar). Un punto por día (el mejor 1RM).
+- **Bloques:** más de 28 días sin hacer el ejercicio = pausa → la proyección usa solo el bloque actual.
+- Rango probable = intervalo de predicción del 80% (t de Student) a 4 y 8 semanas desde hoy; se dibuja
+  como banda con línea punteada central y "hoy" en la gráfica de 1RM del detalle del ejercicio.
+- Sin proyección si: <4 sesiones o <14 días en el bloque ("few", se dice cuántas faltan) o si la última vez
+  fue hace >28 días ("paused": se muestra el peso para retomar).
+- Confianza por ancho relativo del rango a 8 semanas: ≤5% alta, ≤10% media, si no baja; <5 sesiones = baja,
+  <6 = como mucho media. Una frase en lenguaje llano; la etiqueta es gris (sin semáforo).
+- **Retomar:** factor por días sin hacerlo (≤21: 100%, ≤42: 95%, ≤90: 90%, ≤180: 85%, más: 80%) × cada serie
+  de la última vez, redondeado al salto del ejercicio más cercano. En Entrenar aparece como aviso con
+  "Usar" (no cambia nada solo); deja de aparecer si ya bajaste el peso. Es una regla práctica, no un modelo.
+
 ## Gráficas (etapa 2)
 - ECharts vendorizado, cargado recién al abrir Progreso (no frena el arranque). Inicio usa sparklines SVG.
 - Reglas: un solo eje Y (nunca doble eje), colores por entidad en orden fijo (paleta de 8 validada para
@@ -140,5 +156,5 @@ tools/make_icons.py         genera los PNG de íconos (Python puro)
 1. Registro manual + guardado + backup ✅
 2. Gráficas ✅
 3. Comidas ✅
-4. Proyección
+4. Proyección ✅
 5. Registro con IA (texto y voz) con fallback

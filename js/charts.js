@@ -46,7 +46,8 @@ function axisDate(v, spanDays) {
   const k = keyOf(v);
   const [y, m, d] = k.split('-').map(Number);
   if (spanDays <= 120) return `${d} ${MONTHS[m - 1]}`;
-  return m === 1 || spanDays > 500 ? `${MONTHS[m - 1]} ${String(y).slice(2)}` : MONTHS[m - 1];
+  // Año completo: "ene 27" se leería como el 27 de enero.
+  return m === 1 || spanDays > 500 ? `${MONTHS[m - 1]} ${y}` : MONTHS[m - 1];
 }
 
 // ---------- instancias ----------
@@ -159,12 +160,42 @@ const lineSeries = (name, data, color, extra = {}) => ({
 
 // ---------- gráficas ----------
 
-/** 1RM estimado por sesión (línea con huecos). `band` opcional para la proyección (etapa 4). */
-export function e1rmOption({ points, from, to, gapDays = 28, extraSeries = [] }) {
+/**
+ * 1RM estimado por sesión (línea con huecos) y, si hay, la proyección:
+ * banda del rango probable (80%), línea punteada central y una línea vertical en "hoy".
+ */
+export function e1rmOption({ points, from, to, gapDays = 28, projection = null, today = null }) {
   const data = points.filter((p) => p.e1rm != null && p.date >= from);
   const byDate = new Map(data.map((p) => [p.date, p]));
+  const proj = projection?.status === 'ok' ? projection : null;
+  const curveByTs = new Map((proj?.curve || []).map((c) => [ts(c.date), c]));
+  const lastReal = data.length ? ts(data[data.length - 1].date) : -Infinity;
+  const r = (v) => Math.round(v * 10) / 10;
+  const bandSeries = proj
+    ? [
+        { name: '_lo', type: 'line', stack: 'band', data: proj.curve.map((c) => [ts(c.date), r(c.lo)]), symbol: 'none', lineStyle: { opacity: 0 }, silent: true, z: 1 },
+        { name: '_band', type: 'line', stack: 'band', data: proj.curve.map((c) => [ts(c.date), r(c.hi - c.lo)]), symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: C.band }, silent: true, z: 1 },
+        {
+          name: 'Proyección', type: 'line', data: proj.curve.map((c) => [ts(c.date), r(c.mid)]), symbol: 'none', z: 2,
+          lineStyle: { color: C.series[0], width: 2, type: [5, 4], opacity: 0.9 },
+        },
+        {
+          name: '_marks', type: 'scatter', data: proj.at.map((a) => [ts(a.date), r(a.mid)]), symbolSize: 8, z: 3, silent: true,
+          itemStyle: { color: C.surface, borderColor: C.series[0], borderWidth: 2 },
+        },
+      ]
+    : [];
+  const real = lineSeries('1RM estimado', withGaps(data, (p) => p.e1rm, gapDays), C.series[0], { z: 4 });
+  if (proj && today) {
+    real.markLine = {
+      silent: true, symbol: 'none',
+      lineStyle: { color: 'rgba(255,255,255,0.3)', type: [3, 3], width: 1 },
+      label: { show: true, position: 'end', formatter: 'hoy', color: C.text, fontSize: 11, distance: 2 },
+      data: [{ xAxis: ts(today) }],
+    };
+  }
   return {
-    grid: grid(),
+    grid: grid({ top: proj ? 18 : 14 }),
     xAxis: timeAxis(from, to),
     yAxis: valueAxis({ scale: true, axisLabel: { color: C.text, fontSize: 11, formatter: (v) => fmtNum(v, 0) } }),
     tooltip: tooltip({
@@ -172,15 +203,26 @@ export function e1rmOption({ points, from, to, gapDays = 28, extraSeries = [] })
       axisPointer: axisPointerLine,
       formatter: (ps) => {
         const p = ps.find((x) => x.seriesName === '1RM estimado' && x.value[1] !== '-');
+        const pp = ps.find((x) => x.seriesName === 'Proyección');
+        const hoverT = ps[0]?.axisValue;
+        if (pp && (!p || hoverT > lastReal + 43200000)) {
+          const c = curveByTs.get(pp.value[0]);
+          if (c) {
+            return tipHTML(formatDate(c.date, { year: 'auto' }), [
+              { color: C.series[0], value: `${fmtKg(r(c.mid))} kg`, label: 'proyección' },
+              { value: `${fmtKg(r(c.lo))}–${fmtKg(r(c.hi))} kg`, label: 'rango probable' },
+            ]);
+          }
+        }
         if (!p) return '';
         const pt = byDate.get(keyOf(p.value[0]));
         return tipHTML(formatDate(keyOf(p.value[0]), { year: 'auto' }), [
-          { color: C.series[0], value: `${fmtKg(Math.round(p.value[1] * 10) / 10)} kg`, label: '1RM estimado' },
+          { color: C.series[0], value: `${fmtKg(r(p.value[1]))} kg`, label: '1RM estimado' },
           ...(pt?.best ? [{ value: `${fmtKg(pt.best.weight)} kg × ${pt.best.reps}`, label: 'mejor serie' }] : []),
         ]);
       },
     }),
-    series: [lineSeries('1RM estimado', withGaps(data, (p) => p.e1rm, gapDays), C.series[0]), ...extraSeries],
+    series: [...bandSeries, real],
   };
 }
 

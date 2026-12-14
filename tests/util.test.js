@@ -1,7 +1,13 @@
 import { describe, test, assert } from './runner.js';
-import { toDateKey, addDays, daysBetween, isValidDateKey, parseNum, fmtKg, roundTo } from '../js/util.js';
+import { toDateKey, addDays, daysBetween, isValidDateKey, parseNum, fmtKg, roundTo, durationText } from '../js/util.js';
 
 describe('util: fechas y números', () => {
+  test('duraciones legibles', () => {
+    assert.equal(durationText(1), '1 día');
+    assert.equal(durationText(10), '10 días');
+    assert.equal(durationText(49), '7 semanas');
+    assert.equal(durationText(150), '5 meses');
+  });
   test('toDateKey usa la fecha local', () => {
     assert.equal(toDateKey(new Date(2026, 0, 5, 23, 59)), '2026-01-05');
   });
